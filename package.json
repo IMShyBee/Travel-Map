@@ -1,0 +1,8 @@
+{
+  "name": "man-you-travel-map",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "vite --host 0.0.0.0", "build": "vite build", "preview": "vite preview --host 0.0.0.0", "test": "node --test" },
+  "dependencies": { "leaflet": "^1.9.4", "lucide": "npm:lucide-static@^0.468.0" },
+  "devDependencies": { "vite": "^7.0.0" }
+}

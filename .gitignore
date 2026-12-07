@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.local
+
+# 日志
+logs
+*.log
+
+# 环境变量
+.env
+.env.local
+
+# 编辑器配置（可选）
+.idea/
+.vscode/
+*.swp
+*.swo
