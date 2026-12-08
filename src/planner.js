@@ -1,4 +1,5 @@
 import { trips } from './trip.js';
+import { resolveCity } from './destinations.js';
 
 const extra = {
   nanchang: [
@@ -14,13 +15,15 @@ const extra = {
 const group = { '城市地标': '地标｜广场', '登阁观景': '古迹｜摄影', '老街晚餐': '老城｜美食', '博物馆': '博物馆｜文物', '江岸远眺': '江景｜游乐', '赣江夜景': '江景｜夜游', '红色历史': '历史｜纪念馆', '南昌小吃': '美食｜老城', '街区漫步': '老街｜散步', '神社参拜': '神社｜古迹', '老街探索': '老街｜摄影', '寺院观景': '寺院｜观景', '河畔漫步': '自然｜散步', '庭园参观': '园林｜古迹', '自然风景': '自然｜摄影', '市集美食': '美食｜市集' };
 
 export function createPlan({ id, name, location, count, preset, center }) {
+  const city = resolveCity(location || '');
+  preset = city?.key || preset;
   const source = Object.hasOwn(trips, preset) ? trips[preset] : null;
-  const seeds = source ? [...source.days.flatMap((d) => d.points.map((p) => [p.name, p.lat, p.lng, p.category])), ...extra[preset]] : [];
-  const candidates = seeds.map(([name, lat, lng, category], i) => ({ id: `${id}-poi-${i}`, name, lat, lng, category: group[category] || category, time: '', status: 'planned', note: '' }));
+  const seeds = city?.places || (source ? [...source.days.flatMap((d) => d.points.map((p) => [p.name, p.lat, p.lng, p.category])), ...extra[preset]] : []);
+  const candidates = seeds.map(([name, lat, lng, category], i) => ({ id: `${id}-poi-${i}`, name, lat, lng, category: group[category] || category, time: '', status: 'planned', note: '', ...(city?.places ? { referenceLocation: true } : {}) }));
   return {
-    name, location: location || source?.location || '自定义目的地', center: source?.center || center,
-    coverLabel: 'TRIP PLANNER', coverTitle: '我的旅行草稿', duration: `${count} 天`, summary: '先从地图上选景点，再为每天生成顺序。',
-    storageKey: `trip-starmap-${id}`, preset: source ? preset : '', custom: true, candidates,
+    name, location: location || source?.location || '自定义目的地', center: city?.center || source?.center || center,
+    coverLabel: 'TRIP PLANNER', coverTitle: '我的旅行草稿', duration: `${count} 天`, summary: candidates.length ? '先从地图上选景点，再为每天生成顺序。' : '暂无候选推荐，可以在地图上创建景点。',
+    storageKey: `trip-starmap-${id}`, preset: city?.key || (source ? preset : ''), custom: true, candidates,
     days: Array.from({ length: count }, (_, i) => ({ id: `${id}-day-${i}`, date: `第 ${i + 1} 天`, title: `第 ${i + 1} 天行程`, routed: false, points: [] })),
   };
 }
@@ -45,6 +48,24 @@ export function suggestOrder(points, start) {
 export function dayAnchors(day, anchors) {
   const find = (id) => anchors.find((p) => p.id === id);
   return { start: find(day?.startId), end: find(day?.endId) };
+}
+
+export const placeIdOf = (point) => point.placeId || point.id;
+
+export function createVisit(place, id) {
+  const { name, lat, lng, kind, category, tip } = place;
+  return { id, placeId: placeIdOf(place), name, lat, lng, kind, category, tip, status: 'planned', note: '', time: '' };
+}
+
+// Keep a location snapshot in each visit so it remains usable if the source is removed.
+export function syncVisitPlace(days, place) {
+  for (const day of days) {
+    for (const visit of day.points) {
+      if (visit.placeId !== place.id) continue;
+      if (visit.lat !== place.lat || visit.lng !== place.lng) delete day.schedule;
+      Object.assign(visit, { name: place.name, lat: place.lat, lng: place.lng, category: place.category, kind: place.kind, tip: place.tip });
+    }
+  }
 }
 
 export function anchoredRoute(day, anchors) {
