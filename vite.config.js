@@ -13,5 +13,5 @@ export default defineConfig(({ mode }) => {
       },
     },
   } : undefined;
-  return { server: { proxy }, preview: { proxy } };
+  return { base: '/Travel-Map/', server: { proxy }, preview: { proxy } };
 });
