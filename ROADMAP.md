@@ -39,9 +39,9 @@
 - 用户行程、笔记、照片和真实封面存入受 RLS 保护的 Supabase 资源；内置景点继续公开。
 - 弱网时保留未同步状态，恢复网络后重试；完整设计见 [`docs/2026-12-08-single-account-github-pages-design.md`](docs/2026-12-08-single-account-github-pages-design.md)。
 
-## 6. GitHub Pages 部署与高德底图清理（已设计，未实现）
+## 6. GitHub Pages 部署与高德底图清理（已实现）
 
-- 配置 Vite 项目子路径、GitHub Actions 测试构建和 GitHub Pages 发布。
-- 通过构建变量接入 Supabase URL 与 Publishable Key，配置 Auth 回调地址。
-- 移除高德 JS API、代理、环境变量、底图切换、重试状态和地图快捷入口。
+- 已配置 Vite 项目子路径、GitHub Actions 测试构建和 GitHub Pages 发布。
+- 已移除高德 JS API、代理、环境变量、底图切换和地图快捷入口。
 - 只保留点位详情中的高德地点或导航外部跳转，其他区域继续使用现有非高德底图。
+- Supabase URL 与 Publishable Key 将在单账号云同步阶段接入。

@@ -5,7 +5,6 @@ import { anchoredRoute, createPlan, createVisit, dayAnchors, labelsFor, placeIdO
 import { clock, defaultStay, scheduleDay, timePreference, visitHours } from './schedule.js';
 import { resolveCity, searchCities } from './destinations.js';
 import { readPhotos, removePhoto, removeTripPhotos, writePhoto } from './photos.js';
-import { chinaMapCenter, loadAMap } from './amap.js';
 import { amapSearchUrl, googleDirectionsUrl, isMobileMapDevice } from './map-links.js';
 import { isCoverImage, prepareCover } from './cover.js';
 import { transportOptions } from './transport.js';
@@ -76,7 +75,6 @@ const shownCandidates = () => candidates().filter((p) => !tagFilter || labelsFor
 const $ = (s) => document.querySelector(s);
 const mobileMapDevice = isMobileMapDevice(navigator);
 const mapLinkTarget = mobileMapDevice ? '' : 'target="_blank" rel="noopener noreferrer"';
-const nanchangMapLink = safe(amapSearchUrl('南昌', mobileMapDevice));
 const button = (label, action, glyph, cls = 'icon-btn') => `<button type="button" class="${cls}" data-action="${action}" aria-label="${label}" title="${label}">${icon(glyph)}</button>`;
 const photoInput = (id, attrs = '') => `<label class="secondary file-label">${icon('plus', 15)} 添加照片<input id="${id}" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" multiple ${attrs}></label>`;
 
@@ -101,14 +99,13 @@ $('#app').innerHTML = `<div class="svg-library" aria-hidden="true"><svg xmlns="h
         <div class="day-content" id="day-content"></div>
       </aside>
       <div class="map-slot"><section class="map-card" aria-label="交互式旅行地图">
-        <div id="amap-base" aria-hidden="true" inert hidden></div>
         <div id="map"></div>
         <div class="map-tag"><span class="map-tag-icon">${icon('route', 17)}</span><span><strong id="map-title"></strong><small id="map-subtitle"></small></span></div>
         <div class="world-trip-picker" hidden><select id="trip-select" aria-label="在世界地图切换旅行"></select></div>
-        <div class="map-buttons"><div>${button('全屏地图', 'map-expand', 'maximize')}</div><div>${button('放大', 'zoom-in', 'plus')}${button('缩小', 'zoom-out', 'minus')}</div><div>${button('回到当天路线', 'fit', 'locate-fixed')}<a id="amap-shortcut" class="icon-btn" href="${nanchangMapLink}" ${mapLinkTarget} aria-label="在高德查看南昌" title="在高德查看南昌">${icon('navigation')}</a></div></div>
+        <div class="map-buttons"><div>${button('全屏地图', 'map-expand', 'maximize')}</div><div>${button('放大', 'zoom-in', 'plus')}${button('缩小', 'zoom-out', 'minus')}</div><div>${button('回到当天路线', 'fit', 'locate-fixed')}</div></div>
         <div id="map-hint" hidden></div>
         <aside id="overview-photos" aria-label="地点照片" hidden></aside>
-        <div class="map-status" role="status" hidden><span id="map-status-text"></span><button class="secondary" data-action="retry-map">重试</button><a class="secondary" id="map-amap-link" href="${nanchangMapLink}" ${mapLinkTarget}>在高德查看</a></div>
+        <div class="map-status" role="status" hidden><span id="map-status-text"></span><button class="secondary" data-action="retry-map">重试</button></div>
         <div class="map-legend" id="legend"><span><i class="leg-done"></i> 已到访</span><span><i class="leg-next"></i> 下一段</span><span><i class="leg-planned"></i> 待出发</span></div>
         <div class="next-card" id="next-card"></div>
       </section></div>
@@ -117,9 +114,7 @@ $('#app').innerHTML = `<div class="svg-library" aria-hidden="true"><svg xmlns="h
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
   <div class="toast" role="status" hidden></div>`;
 
-const amapKey = import.meta.env.VITE_AMAP_WEB_KEY?.trim();
-const amapHost = import.meta.env.VITE_AMAP_SERVICE_HOST?.trim() || `${location.origin}/_AMapService`;
-const map = L.map('map', { zoomControl: false, zoomSnap: 0.5, worldCopyJump: true, attributionControl: false, zoomAnimation: !amapKey }).setView(currentTrip()?.center || [30, 122], currentTrip() ? 14 : 3);
+const map = L.map('map', { zoomControl: false, zoomSnap: 0.5, worldCopyJump: true, attributionControl: false }).setView(currentTrip()?.center || [30, 122], currentTrip() ? 14 : 3);
 const attribution = L.control.attribution({ prefix: false }).addTo(map);
 const japan = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', { maxNativeZoom: 18, maxZoom: 19, className: 'japan-tiles', bounds: [[24, 122], [46, 154]], attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">日本国土地理院</a>' });
 const global = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}?blankTile=false', { maxNativeZoom: 17, maxZoom: 19, className: 'world-tiles', attribution: '<a href="https://www.esri.com/en-us/legal/terms/data-attributions">Esri、HERE、Garmin 等</a>' });
@@ -127,56 +122,10 @@ const chinaStreets = L.tileLayer('https://tile.openstreetmap.de/{z}/{x}/{y}.png'
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' });
 let activeTiles;
 let tileFallback = false, lastPrimary, tileTimer;
-let amap, amapPending = false, amapFailed = false, amapReady = false, amapActive = false, amapFrame;
-const mapCard = $('.map-card');
-const amapBase = $('#amap-base');
 
 function setMapStatus(message = '') {
   $('#map-status-text').textContent = message;
-  $('#map-amap-link').hidden = tripId !== 'nanchang' || world;
   $('.map-status').hidden = !message;
-}
-
-function enableAMap(enable) {
-  amapActive = enable;
-  amapBase.hidden = !enable && !amapPending;
-  mapCard.classList.toggle('has-amap', enable);
-  if (!enable) return;
-  if (activeTiles) map.removeLayer(activeTiles);
-  activeTiles = null;
-  clearTimeout(tileTimer);
-  setMapStatus();
-  syncAMap();
-}
-
-function syncAMap() {
-  if (!amap || !amapActive || amapFrame) return;
-  amapFrame = requestAnimationFrame(() => {
-    amapFrame = 0;
-    if (amapActive) amap.setZoomAndCenter(Math.min(19, map.getZoom()), chinaMapCenter(map.getCenter()), true);
-  });
-}
-
-async function startAMap() {
-  amapPending = true;
-  try {
-    const api = await loadAMap(amapKey, amapHost);
-    amapBase.hidden = false;
-    const [lat, lng] = trips.nanchang.center;
-    amap = new api.Map(amapBase, { center: chinaMapCenter({ lat, lng }), zoom: 14, viewMode: '2D', resizeEnable: true });
-    await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('高德底图加载超时')), 12000);
-      amap.on('complete', () => { clearTimeout(timeout); resolve(); });
-    });
-    amapReady = true;
-  } catch {
-    amapFailed = true;
-    amap?.destroy();
-    amap = null;
-  } finally {
-    amapPending = false;
-    setTiles();
-  }
 }
 
 function monitorTiles() {
@@ -205,11 +154,6 @@ for (const layer of [japan, global, chinaStreets, osm]) {
 function setTiles() {
   const { lat, lng } = map.getCenter();
   const localChina = !world && (tripId === 'nanchang' || currentTrip()?.preset === 'nanchang') && map.getZoom() >= 8 && Math.abs(lat - 28.68) < 4 && Math.abs(lng - 115.88) < 4;
-  if (localChina && !currentTrip()?.custom && amapKey && !amapFailed) {
-    if (amapReady) { if (!amapActive) enableAMap(true); else syncAMap(); return; }
-    if (!amapPending) startAMap();
-  }
-  enableAMap(false);
   const primary = localChina || (!world && currentTrip()?.custom) ? chinaStreets : map.getZoom() >= 11 && lat >= 24 && lat <= 46 && lng >= 122 && lng <= 154 ? japan : global;
   if (lastPrimary !== primary) { tileFallback = false; lastPrimary = primary; }
   const layer = tileFallback ? osm : primary;
@@ -263,7 +207,7 @@ function render() {
     $('#trip-summary').textContent = '点击「新建旅行」，开始安排下一段旅程。';
     $('#map-title').textContent = '世界地图';
     $('#map-subtitle').textContent = '还没有旅行计划';
-    $('#legend').hidden = $('#next-card').hidden = $('#amap-shortcut').hidden = true;
+    $('#legend').hidden = $('#next-card').hidden = true;
     renderMap();
     return;
   }
@@ -300,7 +244,6 @@ function render() {
   $('.world-btn span').textContent = world ? '返回当天路线' : '世界地图';
   $('#map-title').textContent = world ? '世界地图' : overview ? '全程总览' : exploring ? '候选景点地图' : `DAY ${String(dayIndex + 1).padStart(2, '0')} · ${title}`;
   $('#map-subtitle').textContent = world ? '点击地图标记切换旅行' : overview ? '点标记查看地点照片' : picking === 'visits' ? '连续点击标记，加入当天行程' : exploring ? '点击景点，选择安排在哪一天' : day().routed === false ? '安排当天路线后显示连线' : '示意路线 · 非实时导航';
-  $('#amap-shortcut').hidden = world || tripId !== 'nanchang';
   $('#legend').hidden = world || overview || exploring || day().routed === false;
   $('#next-card').hidden = world || overview || exploring || (day().routed === false && points.length !== 1);
   $('#next-card').innerHTML = next ? `<div class="next-icon">${icon('navigation', 19)}</div><div class="next-copy"><small>下一站</small><strong>${safe(next.name)}</strong></div><button class="primary" data-action="visit" data-id="${safe(next.id)}">${icon('check', 16)} 标记到访</button>` : end ? `<div class="next-icon">${icon('flag', 19)}</div><div class="next-copy"><small>当天终点</small><strong>${safe(end.name)}</strong></div>` : `<div class="next-icon">${icon(points.length ? 'flag' : 'map-pin', 19)}</div><div class="next-copy"><small>今日行程</small><strong>${points.length ? '没有待出发的点位' : '还没有安排'}</strong></div>`;
@@ -479,7 +422,6 @@ function renderOverviewPhotos() {
 }
 
 map.on('moveend', setTiles);
-map.on('move zoom resize', syncAMap);
 map.on('zoomend', renderMap);
 new ResizeObserver(() => map.invalidateSize()).observe($('#map'));
 
@@ -702,12 +644,12 @@ function showPoint(id) {
   const p = getPoint(id);
   if (!p) return;
   selectedId = id;
-  const amap = tripId === 'nanchang' && p.tip;
-  const links = amap ? amapSearchUrl(p.name.replace('（红谷滩新馆）', ''), mobileMapDevice) : googleDirectionsUrl(p);
+  const openInAmap = tripId === 'nanchang' && p.tip;
+  const links = openInAmap ? amapSearchUrl(p.name.replace('（红谷滩新馆）', ''), mobileMapDevice) : googleDirectionsUrl(p);
   showDialog(`<div class="dialog-top"><span class="eyebrow">${safe(visitCategory(p))} · DAY ${dayIndex + 1}</span>${closeButton()}</div><h2 id="dialog-title">${safe(p.name)}</h2>
     <div class="point-meta">${icon('clock-3', 14)} ${safe(pointTime(p))} <span>·</span> ${{ planned: '待到访', visited: '已到访', skipped: '已跳过' }[p.status]}</div>
     ${p.tip ? `<p class="stop-tip">${safe(p.tip)}</p>` : ''}
-    <div class="dialog-actions">${p.status === 'planned' ? `<button class="primary" data-action="visit" data-id="${safe(id)}">${icon('check', 16)} 标记到访</button><button class="secondary" data-action="skip" data-id="${safe(id)}">跳过</button>` : `<button class="secondary" data-action="reset" data-id="${safe(id)}">恢复待到访</button>`}<a class="secondary" href="${safe(links)}" ${mapLinkTarget}>${icon('navigation', 15)} ${amap ? '在高德查地点' : '用地图导航'}</a><button class="secondary" data-action="point-edit" data-id="${safe(id)}">${icon('pencil', 15)} 编辑点位</button></div>
+    <div class="dialog-actions">${p.status === 'planned' ? `<button class="primary" data-action="visit" data-id="${safe(id)}">${icon('check', 16)} 标记到访</button><button class="secondary" data-action="skip" data-id="${safe(id)}">跳过</button>` : `<button class="secondary" data-action="reset" data-id="${safe(id)}">恢复待到访</button>`}<a class="secondary" href="${safe(links)}" ${mapLinkTarget}>${icon('navigation', 15)} ${openInAmap ? '在高德查地点' : '用地图导航'}</a><button class="secondary" data-action="point-edit" data-id="${safe(id)}">${icon('pencil', 15)} 编辑点位</button></div>
     <form id="note-form" class="note-form"><label for="note">点位笔记</label><textarea id="note" rows="3" maxlength="4000" placeholder="写下这一站的回忆…">${safe(p.note)}</textarea><button class="secondary" type="submit">保存笔记</button></form>
     <div class="photo-heading"><h3>点位相册</h3>${photoInput('photo-input')}</div>
     <div id="photo-grid">${photoGrid(photos.filter((x) => x.pointId === id), true)}</div>`);
@@ -873,7 +815,6 @@ document.addEventListener('click', async (e) => {
       if (activeTiles) map.removeLayer(activeTiles);
       activeTiles = null;
       tileFallback = false;
-      if (amapFailed) amapFailed = false;
       setTiles();
       break;
     }

@@ -56,8 +56,6 @@ dialog{border:1px solid var(--line);border-radius:16px;width:min(540px,calc(100%
 .map-card #map-hint .relocate-actions .primary{background:var(--green);color:#fff}
 .marker-relocating .map-pin{background:var(--green);box-shadow:0 0 0 5px #d38d5b85,0 2px 8px #29453777;cursor:grab}
 .leaflet-dragging .marker-relocating .map-pin{cursor:grabbing}
-#amap-base{position:absolute;inset:0;z-index:0;pointer-events:none}
-.map-card.has-amap #map{background:transparent}
 .map-status{position:absolute;top:68px;left:13px;right:61px;z-index:2;display:flex;align-items:center;flex-wrap:wrap;gap:7px;width:max-content;max-width:calc(100% - 74px);padding:7px 9px;border:1px solid var(--line);border-radius:8px;color:var(--deep);font-size:12px;background:#fffefaf5;box-shadow:0 2px 12px #263a3322}
 .map-status .secondary{padding:4px 7px;font-size:11px}.map-card:has(.picking) .map-status{top:120px}
 #cover-duration{color:inherit;font-weight:500}
