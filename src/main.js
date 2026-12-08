@@ -10,6 +10,7 @@ import { isCoverImage, prepareCover } from './cover.js';
 import { transportOptions } from './transport.js';
 import { buildOverview, dayColor, photosAtPlace } from './overview.js';
 import { sortedTrips, tripDayDate, validTripDate } from './trip-dates.js';
+import { loadTripState, saveTripState } from './state.js';
 import './style.css';
 
 const icon = (name, size = 18) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#lucide-${name}"></use></svg>`;
@@ -19,21 +20,18 @@ const symbols = Object.entries(iconFiles).map(([path, raw]) => {
   return `<symbol id="lucide-${name}" viewBox="0 0 24 24">${raw.slice(raw.indexOf('>', raw.indexOf('<svg')) + 1, raw.indexOf('</svg>'))}</symbol>`;
 }).join('');
 const safe = (value = '') => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const customKey = 'trip-starmap-plans-v1';
-const removedSamplesKey = 'trip-starmap-removed-samples-v1';
-let customTrips = {};
-try { customTrips = JSON.parse(localStorage.getItem(customKey)) || {}; } catch { /* use examples */ }
-let removedSamples = [];
-try { const stored = JSON.parse(localStorage.getItem(removedSamplesKey)); if (Array.isArray(stored)) removedSamples = stored; } catch { /* use examples */ }
+const storedState = loadTripState(localStorage, sampleTrips);
+let customTrips = storedState.customTrips;
+let removedSamples = storedState.removedSamples;
+let sampleStates = storedState.sampleStates;
 const trips = { ...Object.fromEntries(Object.entries(sampleTrips).filter(([id]) => !removedSamples.includes(id))), ...customTrips };
 const anchorTypes = { hotel: ['酒店', 'bed-double'], station: ['火车站', 'train-front'], airport: ['机场', 'plane'] };
 const tripData = Object.fromEntries(Object.entries(trips).map(([id, trip]) => {
   if (trip.custom) return [id, trip.days];
-  let saved;
-  try { saved = JSON.parse(localStorage.getItem(trip.storageKey)); } catch { /* use the sample */ }
+  const saved = sampleStates[id];
   const { name, coverTitle, coverLabel, coverImage, startDate } = saved?.presentation || {};
   trips[id] = { ...trip, ...(typeof name === 'string' && name ? { name } : {}), ...(typeof coverTitle === 'string' && coverTitle ? { coverTitle } : {}), ...(typeof coverLabel === 'string' ? { coverLabel } : {}), ...(isCoverImage(coverImage) ? { coverImage } : {}), anchors: Array.isArray(saved?.anchors) ? saved.anchors : [] };
-  const savedDays = Array.isArray(saved) ? saved : saved?.days;
+  const savedDays = saved?.days;
   trips[id].startDate = validTripDate(startDate);
   return [id, Array.isArray(savedDays) && savedDays.length ? savedDays : structuredClone(trip.days)];
 }));
@@ -181,11 +179,11 @@ function notify(message, undo) {
 
 function save() {
   try {
-    if (currentTrip().custom) localStorage.setItem(customKey, JSON.stringify(customTrips));
-    else {
+    if (!currentTrip().custom) {
       const { name, coverTitle, coverLabel, coverImage, startDate } = currentTrip();
-      localStorage.setItem(currentTrip().storageKey, JSON.stringify({ days, anchors: anchors(), presentation: { name, coverTitle, coverLabel, coverImage, startDate } }));
+      sampleStates[tripId] = { days, anchors: anchors(), presentation: { name, coverTitle, coverLabel, coverImage, startDate } };
     }
+    saveTripState(localStorage, { customTrips, removedSamples, sampleStates });
     return true;
   }
   catch { notify('无法写入浏览器存储，本次修改只在当前页面有效。'); return false; }
@@ -593,20 +591,19 @@ async function deleteTrip(id) {
   const trip = currentTrip();
   const sample = Object.hasOwn(sampleTrips, id) ? sampleTrips[id] : null;
   const pointIds = new Set([...days, ...(sample?.days || [])].flatMap((d) => d.points).concat(candidates(), anchors()).map((p) => p.id));
+  const nextState = {
+    customTrips: trip.custom ? { ...customTrips } : customTrips,
+    removedSamples: trip.custom ? removedSamples : [...removedSamples, id],
+    sampleStates: trip.custom ? sampleStates : { ...sampleStates },
+  };
+  if (trip.custom) delete nextState.customTrips[id];
+  else delete nextState.sampleStates[id];
   try {
-    if (trip.custom) {
-      const remaining = { ...customTrips };
-      delete remaining[id];
-      localStorage.setItem(customKey, JSON.stringify(remaining));
-      customTrips = remaining;
-    } else {
-      localStorage.setItem(removedSamplesKey, JSON.stringify([...removedSamples, id]));
-      removedSamples.push(id);
-    }
+    saveTripState(localStorage, nextState);
+    customTrips = nextState.customTrips;
+    removedSamples = nextState.removedSamples;
+    sampleStates = nextState.sampleStates;
   } catch { notify('无法保存删除操作，请检查浏览器存储后重试。'); return; }
-  if (!trip.custom) {
-    try { localStorage.removeItem(trip.storageKey); } catch { /* the sample is already hidden */ }
-  }
   delete trips[id];
   delete tripData[id];
   const next = Object.keys(trips)[0];
