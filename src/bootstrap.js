@@ -1,6 +1,7 @@
 import mapPinned from 'lucide/icons/map-pinned.svg?raw';
 import './style.css';
 import { authConfigured, getSession, signIn } from './auth.js';
+import { loginErrorMessage } from './auth-errors.js';
 
 const app = document.querySelector('#app');
 let started = false;
@@ -49,11 +50,8 @@ function renderLogin() {
       await signIn(data.get('email').trim(), data.get('password'));
       await startApp();
     } catch (reason) {
-      error.textContent = /invalid login credentials/i.test(reason?.message)
-        ? '邮箱或密码不正确。'
-        : /email not confirmed/i.test(reason?.message)
-          ? '账号尚未确认，请在 Supabase 后台完成确认。'
-          : '暂时无法登录，请检查网络后重试。';
+      console.error('Supabase sign-in failed', reason);
+      error.textContent = loginErrorMessage(reason);
       error.hidden = false;
       submit.disabled = false;
       submit.textContent = '登录';
