@@ -1,5 +1,5 @@
 import { localMediaOperation, mediaPath } from './media-model.js';
-import { InvalidImageError, normalizeImage } from './media-image.js';
+import { InvalidImageError, normalizeImage, readImageBytes } from './media-image.js';
 
 const missingFile = error => [error?.status, error?.statusCode].some(code => String(code) === '404') || error?.code === 'NoSuchKey';
 
@@ -13,11 +13,11 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
   };
   const owner = getOwner;
   const files = client.storage.from('trip-media');
-  const request = async operation => {
+  const request = async (operation, timeout = 12_000) => {
     let timer;
     try {
       return await Promise.race([operation, new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('图片同步请求超时')), 12_000);
+        timer = setTimeout(() => reject(new Error('图片同步请求超时')), timeout);
       })]);
     } finally { clearTimeout(timer); }
   };
@@ -56,10 +56,11 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
     onStatus('正在同步照片…');
     const failures = new Map();
     const unavailable = new Set();
-    const fail = (stage, error) => {
+    const fail = (stage, error, name) => {
       const code = String(error?.statusCode || error?.status || error?.code || '');
-      const detail = /^(?:\d{3}|[A-Z0-9]{4,12})$/.test(code) ? ` (${code})` : error instanceof Error && /^(图片|手机)/.test(error.message) ? `：${error.message}` : '';
-      failures.set(stage, `${stage}${detail}`);
+      const message = String(error?.message || '');
+      const detail = /^(?:\d{3}|[a-zA-Z0-9_]{4,40})$/.test(code) ? ` (${code})` : /超时/.test(message) ? '（请求超时）' : /fetch|network|load failed/i.test(message) ? '（网络请求未完成）' : '';
+      failures.set(stage, `${stage}${detail}${name ? `：${String(name).slice(0, 80)}` : ''}`);
     };
     try {
       const cached = await readPhotos();
@@ -86,23 +87,30 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
         const action = localMediaOperation(item, remote.get(item.id), userId, () => tripId);
         if (!action || (!item.owner && !tripFor(item))) continue;
         const photo = { ...item, tripId, owner: userId };
+        let stage = '删除照片失败';
         try {
           if (action === 'cleanup') {
             await clean(userId, photo);
           } else if (action === 'delete') {
             await tombstone(userId, photo);
           } else {
+            stage = '读取本机照片失败';
             photo.blob = await normalizeImage(photo.blob);
             if (photo.blob.size > 15 * 1024 * 1024) throw new InvalidImageError('图片超过单张 15 MB 限制');
+            const bytes = await readImageBytes(photo.blob);
+            stage = '写入本机照片缓存失败';
             await writePhoto(photo);
-            const { error } = await request(files.upload(mediaPath(userId, photo.id), await photo.blob.arrayBuffer(), { upsert: true, contentType: photo.blob.type }));
+            stage = '上传图片文件失败';
+            const { error } = await request(files.upload(mediaPath(userId, photo.id), bytes, { upsert: true, contentType: photo.blob.type }), 90_000);
             if (error) throw error;
+            stage = '保存云端照片记录失败';
             await record(userId, photo);
+            stage = '写入本机照片缓存失败';
             await writePhoto({ ...photo, synced: true });
           }
         } catch (error) {
           if (action === 'upload' && error instanceof InvalidImageError) unavailable.add(photo.id);
-          else fail(action === 'upload' ? '上传照片失败' : '删除照片失败', error);
+          else fail(stage, error, photo.name);
         }
       }
       const latest = await list(userId);

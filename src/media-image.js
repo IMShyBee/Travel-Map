@@ -1,8 +1,19 @@
 export class InvalidImageError extends Error {}
 
+export function readImageBytes(blob) {
+  if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error('无法读取本机图片'));
+    reader.onabort = () => reject(new Error('已中断读取本机图片'));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
 export async function normalizeImage(blob) {
   if (!blob?.size) throw new InvalidImageError('图片为空');
-  const bytes = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
+  const bytes = new Uint8Array(await readImageBytes(blob.slice(0, 64)));
   const text = String.fromCharCode(...bytes);
   let type;
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) type = 'image/jpeg';

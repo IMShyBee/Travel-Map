@@ -5,9 +5,11 @@ import { createMediaSync } from '../src/media-sync.js';
 function setup({ missingIsError = false } = {}) {
   const rows = new Map(), objects = new Map();
   let online = true;
+  let uploadError, recordError;
   const client = {
     storage: { from: () => ({
       upload: async (path, bytes, options) => {
+        if (uploadError) return { error: uploadError };
         assert.ok(bytes instanceof ArrayBuffer);
         objects.set(path, new Blob([bytes], { type: options.contentType })); return {};
       },
@@ -19,7 +21,7 @@ function setup({ missingIsError = false } = {}) {
     }) },
     from: () => ({
       select: () => ({ eq: (_, user) => ({ order: () => ({ range: async (from, to) => online ? { data: [...rows.values()].filter(r => r.user_id === user).slice(from, to + 1).map(r => ({ ...r })) } : { error: Error('offline') } }) }) }),
-      upsert: async row => { const key = `${row.user_id}/${row.id}`; if (!rows.has(key)) rows.set(key, row); return {}; },
+      upsert: async row => { if (recordError) return { error: recordError }; const key = `${row.user_id}/${row.id}`; if (!rows.has(key)) rows.set(key, row); return {}; },
       update: patch => ({ eq: (_, user) => ({ eq: async (_, id) => { Object.assign(rows.get(`${user}/${id}`), patch); return {}; } }) }),
     }),
   };
@@ -31,10 +33,27 @@ function setup({ missingIsError = false } = {}) {
     } });
     return { sync, data, status: () => status, detail: () => detail };
   };
-  return { device, rows, objects, network: value => { online = value; } };
+  return { device, rows, objects, network: value => { online = value; }, failUpload: error => { uploadError = error; }, failRecord: error => { recordError = error; } };
 }
 
 const photo = { id: 'photo-1', name: '景点.jpg', pointId: 'place', blob: new Blob([Uint8Array.of(255, 216, 255, 217)], { type: 'image/jpeg' }) };
+
+test('upload diagnostics distinguish file transfer from cloud record errors and preserve the local photo', async () => {
+  const server = setup(), a = server.device();
+  await a.sync.add({ ...photo, tripId: 'trip' });
+  server.failUpload({ statusCode: '413' });
+  await a.sync.retry();
+  assert.equal(a.detail(), '上传图片文件失败 (413)：景点.jpg');
+  server.failUpload(null);
+  server.failRecord({ code: '42501' });
+  await a.sync.retry();
+  assert.equal(a.detail(), '保存云端照片记录失败 (42501)：景点.jpg');
+  assert.equal((await a.sync.cached())[0].blob, photo.blob);
+  server.failRecord(null);
+  await a.sync.retry();
+  assert.equal(a.status(), '照片已同步');
+  assert.equal(server.objects.size, 1);
+});
 
 test('legacy photos survive offline and sync once to a second device without sharing with another account', async () => {
   const server = setup(), a = server.device(), b = server.device(), other = server.device('bob');
