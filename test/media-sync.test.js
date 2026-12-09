@@ -7,8 +7,11 @@ function setup() {
   let online = true;
   const client = {
     storage: { from: () => ({
-      upload: async (path, blob) => { objects.set(path, blob); return {}; },
-      download: async path => ({ data: objects.get(path) }),
+      upload: async (path, bytes, options) => {
+        assert.ok(bytes instanceof ArrayBuffer);
+        objects.set(path, new Blob([bytes], { type: options.contentType })); return {};
+      },
+      download: async path => ({ data: objects.get(path)?.slice(0, undefined, 'application/octet-stream') }),
       remove: async paths => { for (const path of paths) objects.delete(path); return {}; },
     }) },
     from: () => ({
@@ -19,16 +22,16 @@ function setup() {
   };
   const device = (user = 'alice', canDeleteTrip = () => true) => {
     const data = new Map();
-    let status;
-    const sync = createMediaSync({ client, canDeleteTrip, getOwner: async () => user, tripFor: p => p.pointId === 'place' ? 'trip' : null, onChange: async () => {}, onStatus: s => { status = s; }, cache: {
+    let status, detail;
+    const sync = createMediaSync({ client, canDeleteTrip, getOwner: async () => user, tripFor: p => p.pointId === 'place' ? 'trip' : null, onChange: async () => {}, onStatus: (s, d) => { status = s; detail = d; }, cache: {
       readPhotos: async () => [...data.values()], writePhoto: async p => { data.set(p.id, p); }, removePhoto: async id => { data.delete(id); },
     } });
-    return { sync, data, status: () => status };
+    return { sync, data, status: () => status, detail: () => detail };
   };
   return { device, rows, objects, network: value => { online = value; } };
 }
 
-const photo = { id: 'photo-1', name: '景点.jpg', pointId: 'place', blob: new Blob(['image'], { type: 'image/jpeg' }) };
+const photo = { id: 'photo-1', name: '景点.jpg', pointId: 'place', blob: new Blob([Uint8Array.of(255, 216, 255, 217)], { type: 'image/jpeg' }) };
 
 test('legacy photos survive offline and sync once to a second device without sharing with another account', async () => {
   const server = setup(), a = server.device(), b = server.device(), other = server.device('bob');
@@ -43,8 +46,28 @@ test('legacy photos survive offline and sync once to a second device without sha
   await b.sync.retry();
   await other.sync.retry();
   assert.equal(server.objects.size, 1);
-  assert.equal((await b.sync.cached())[0].blob, photo.blob);
+  const downloaded = (await b.sync.cached())[0].blob;
+  assert.equal(downloaded.type, 'image/jpeg');
+  assert.deepEqual(await downloaded.arrayBuffer(), await photo.blob.arrayBuffer());
   assert.deepEqual(await other.sync.cached(), []);
+});
+
+test('broken local cache is repaired and invalid cloud responses are not marked synced', async () => {
+  const server = setup(), a = server.device(), b = server.device();
+  await a.sync.add({ ...photo, tripId: 'trip', blob: photo.blob.slice() });
+  await a.sync.retry();
+  await b.sync.retry();
+  const original = b.data.get(photo.id);
+  const bad = new Blob(['not an image'], { type: 'image/jpeg' });
+  b.data.set(photo.id, { ...original, blob: bad });
+  await b.sync.retry();
+  assert.equal(b.data.get(photo.id).blob.size, photo.blob.size);
+  server.objects.set('alice/photo-1', bad);
+  await b.sync.retryImages(new Set([photo.id]));
+  await b.sync.retry();
+  assert.match(b.detail(), /下载照片失败/);
+  assert.equal(b.data.get(photo.id).redownload, true);
+  assert.equal(b.data.get(photo.id).blob.size, photo.blob.size);
 });
 
 test('offline deletion is propagated without reuploading a stale copy', async () => {

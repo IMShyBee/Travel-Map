@@ -1,4 +1,5 @@
 import { localMediaOperation, mediaPath } from './media-model.js';
+import { normalizeImage } from './media-image.js';
 
 export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, getOwner, client, cache }) {
   const { readPhotos, removePhoto, writePhoto } = cache;
@@ -51,20 +52,25 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
     const userId = await owner();
     if (!userId) return;
     onStatus('正在同步照片…');
-    let failed = false;
+    const failures = new Map();
+    const fail = (stage, error) => {
+      const code = String(error?.statusCode || error?.status || error?.code || '');
+      const detail = /^(?:\d{3}|[A-Z0-9]{4,12})$/.test(code) ? ` (${code})` : error instanceof Error && /^(图片|手机)/.test(error.message) ? `：${error.message}` : '';
+      failures.set(stage, `${stage}${detail}`);
+    };
     try {
       const cached = await readPhotos();
       const remote = await list(userId);
       const deletingTrips = new Set(cached.filter(p => p.kind === 'delete-trip' && p.owner === userId).map(p => p.tripId));
       for (const job of cached.filter(p => p.kind === 'delete-trip' && p.owner === userId)) {
-        if (!canDeleteTrip(job.tripId)) { failed = true; continue; }
+        if (!canDeleteTrip(job.tripId)) { fail('等待行程删除同步'); continue; }
         let retryJob = false;
         for (const row of remote.values()) {
           if (row.trip_id !== job.tripId) continue;
           try {
             await tombstone(userId, { id: row.id, tripId: row.trip_id, name: row.name, kind: row.kind });
             row.deleted = true;
-          } catch { retryJob = failed = true; }
+          } catch (error) { retryJob = true; fail('清理旅行图片失败', error); }
         }
         if (!retryJob) await removePhoto(job.id);
       }
@@ -81,13 +87,15 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
           } else if (action === 'delete') {
             await tombstone(userId, photo);
           } else {
+            photo.blob = await normalizeImage(photo.blob);
+            if (photo.blob.size > 15 * 1024 * 1024) throw new Error('图片超过单张 15 MB 限制');
             await writePhoto(photo);
-            const { error } = await request(files.upload(mediaPath(userId, photo.id), photo.blob, { upsert: true, contentType: photo.blob.type }));
+            const { error } = await request(files.upload(mediaPath(userId, photo.id), await photo.blob.arrayBuffer(), { upsert: true, contentType: photo.blob.type }));
             if (error) throw error;
             await record(userId, photo);
             await writePhoto({ ...photo, synced: true });
           }
-        } catch { failed = true; }
+        } catch (error) { fail(action === 'upload' ? '上传照片失败' : '删除照片失败', error); }
       }
       const latest = await list(userId);
       const local = new Map((await readPhotos()).filter(p => p.owner === userId).map(p => [p.id, p]));
@@ -96,22 +104,30 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
         try {
           if (deletingTrips.has(row.trip_id) && !row.deleted) continue;
           if (row.deleted) { if (item) await clean(userId, item); continue; }
-          if (item?.deleted || item?.synced) continue;
-          let blob = item?.blob;
+          if (item?.deleted) continue;
+          let blob = item?.redownload ? null : await normalizeImage(item?.blob).catch(() => null);
+          if (item?.synced && blob === item.blob) continue;
           if (!blob) {
-            const result = await request(files.download(mediaPath(userId, row.id)));
+            const result = await request(files.download(mediaPath(userId, row.id), {}, { cache: 'no-store' }));
             if (result.error) throw result.error;
-            blob = result.data;
+            blob = await normalizeImage(result.data);
           }
-          await writePhoto({ id: row.id, owner: userId, tripId: row.trip_id, pointId: row.point_id, placeId: row.place_id, name: row.name, kind: row.kind, blob, synced: true });
-        } catch { failed = true; }
+          await writePhoto({ id: row.id, owner: userId, tripId: row.trip_id, pointId: row.point_id, placeId: row.place_id, name: row.name, kind: row.kind, blob, synced: true, cacheVersion: Date.now() });
+        } catch (error) { fail('下载照片失败', error); }
       }
-    } catch { failed = true; }
+    } catch (error) { fail('读取照片列表失败', error); }
     await onChange();
-    onStatus(failed ? '照片待同步 · 点击重试' : '照片已同步');
+    onStatus(failures.size ? '照片待同步 · 点击重试' : '照片已同步', [...failures.values()].join('；'));
   }
 
   return {
+    async retryImages(ids) {
+      const userId = await owner();
+      if (!userId || !ids.size) return;
+      await enqueue(async () => {
+        for (const p of await readPhotos()) if (p.owner === userId && p.synced && !p.deleted && ids.has(p.id)) await writePhoto({ ...p, redownload: true });
+      });
+    },
     retry: () => enqueue(reconcile).catch(() => onStatus('照片待同步 · 点击重试')),
     async add(photo) {
       const userId = await owner();

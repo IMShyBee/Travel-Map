@@ -5,6 +5,7 @@ import { anchoredRoute, createPlan, createVisit, dayAnchors, labelsFor, placeIdO
 import { clock, defaultStay, scheduleDay, timePreference, visitHours } from './schedule.js';
 import { resolveCity, searchCities } from './destinations.js';
 import { createMediaSync } from './media-sync.js';
+import { normalizeImage } from './media-image.js';
 import { amapSearchUrl, googleDirectionsUrl, isMobileMapDevice } from './map-links.js';
 import { isCoverImage, prepareCover } from './cover.js';
 import { transportOptions } from './transport.js';
@@ -56,6 +57,8 @@ let mapExpanded = false;
 let relocating = null;
 let selectedId = null;
 let photos = [];
+const brokenPhotoIds = new Set();
+let mediaDetail = '';
 const coverURLs = new Map();
 let toastTimer;
 let undoAction;
@@ -877,7 +880,10 @@ document.addEventListener('click', async (e) => {
   e.preventDefault();
   const { action, id, index, offset } = control.dataset;
   switch (action) {
-    case 'retry-media': void syncMedia(); break;
+    case 'retry-media':
+      if (mediaDetail) notify(mediaDetail);
+      void media.retryImages(new Set(brokenPhotoIds)).then(syncMedia).catch(() => notify('无法更新本机照片缓存，请重试。'));
+      break;
     case 'home': showTrip(); break;
     case 'world': toggleWorld(); break;
     case 'sign-out': {
@@ -1135,16 +1141,19 @@ document.addEventListener('change', async (e) => {
   if (!files.length) return;
   input.disabled = true;
   let added = 0;
+  let rejectedFormat = false;
   for (const file of files) {
-    if (!/^image\/(jpeg|png|webp|gif|avif)$/.test(file.type) || file.size > 15 * 1024 * 1024) continue;
+    if (file.size > 15 * 1024 * 1024) continue;
     if (!Object.hasOwn(trips, owner)) break;
-    const photo = { id: uid(), tripId: owner, ...location, name: file.name, blob: file };
+    let blob;
+    try { blob = await normalizeImage(file); } catch { rejectedFormat = true; continue; }
+    const photo = { id: uid(), tripId: owner, ...location, name: file.name, blob };
     try { await media.add(photo); added++; }
     catch { /* Report the number actually saved. */ }
   }
   input.value = ''; input.disabled = false;
   if (added) { await loadMedia(); void syncMedia(); }
-  notify(added === files.length ? `已保存 ${added} 张照片，正在同步` : `已保存 ${added}/${files.length} 张。请检查格式、存储空间和单张 15 MB 限制。`);
+  notify(added === files.length ? `已保存 ${added} 张照片，正在同步` : rejectedFormat ? `已保存 ${added}/${files.length} 张。部分图片格式不支持或已损坏，请改用 JPG 或 PNG。` : `已保存 ${added}/${files.length} 张。请检查存储空间和单张 15 MB 限制。`);
 });
 
 dialog.addEventListener('click', (e) => { if (e.target === dialog) { const r = dialog.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close(); } });
@@ -1164,17 +1173,39 @@ function tripForMedia(item) {
   return null;
 }
 
-const media = createMediaSync({ tripFor: tripForMedia, canDeleteTrip: id => !Object.hasOwn(trips, id) && getSyncView().status === 'synced', onChange: loadMedia, onStatus: text => { $('#media-status').textContent = text; }, getOwner: async () => (await getSession())?.user.id, client: supabase, cache: { readPhotos, removePhoto, writePhoto } });
+function showMediaStatus(text, detail = '') {
+  mediaDetail = detail;
+  const status = $('#media-status');
+  status.textContent = text;
+  status.title = detail;
+}
+
+document.addEventListener('error', event => {
+  const photo = event.target instanceof HTMLImageElement && photos.find(p => p.url === event.target.src);
+  if (!photo) return;
+  brokenPhotoIds.add(photo.id);
+  if (!mediaDetail) showMediaStatus('照片显示失败 · 点击重试', '这台设备无法显示部分照片。已同步的照片会重新下载；若仍失败，请用 JPG 或 PNG 测试。');
+}, true);
+
+const media = createMediaSync({ tripFor: tripForMedia, canDeleteTrip: id => !Object.hasOwn(trips, id) && getSyncView().status === 'synced', onChange: loadMedia, onStatus: (text, detail) => {
+  if (!detail && text === '照片已同步' && brokenPhotoIds.size) showMediaStatus('照片显示失败 · 点击重试', '这台设备无法显示部分照片。点击可重新下载。');
+  else showMediaStatus(text, detail);
+}, getOwner: async () => (await getSession())?.user.id, client: supabase, cache: { readPhotos, removePhoto, writePhoto } });
 
 async function loadMedia() {
   const items = await media.cached();
-  const old = new Map(photos.map(p => [p.id, p.url]));
+  const old = new Map(photos.map(p => [p.id, p]));
   photos = items.filter(p => p.blob && p.kind !== 'cover').map(p => {
-    const url = old.get(p.id) || URL.createObjectURL(p.blob);
+    const previous = old.get(p.id);
+    const key = `${p.blob.size}:${p.blob.type}:${p.cacheVersion || 0}`;
+    const changed = previous?.cacheKey !== key;
+    if (changed && previous) URL.revokeObjectURL(previous.url);
+    if (changed) brokenPhotoIds.delete(p.id);
+    const url = changed ? URL.createObjectURL(p.blob) : previous.url;
     old.delete(p.id);
-    return { ...p, url };
+    return { ...p, url, cacheKey: key };
   });
-  for (const url of old.values()) URL.revokeObjectURL(url);
+  for (const p of old.values()) { URL.revokeObjectURL(p.url); brokenPhotoIds.delete(p.id); }
   const covers = items.filter(p => p.blob && p.kind === 'cover');
   for (const [id, url] of coverURLs) {
     if (!covers.some(p => p.id === id)) { URL.revokeObjectURL(url); coverURLs.delete(id); }
