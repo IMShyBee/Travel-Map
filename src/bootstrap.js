@@ -2,6 +2,9 @@ import mapPinned from 'lucide/icons/map-pinned.svg?raw';
 import './style.css';
 import { authConfigured, getSession, signIn } from './auth.js';
 import { loginErrorMessage } from './auth-errors.js';
+import { loadTripState } from './state.js';
+import { initializeTripSync } from './sync.js';
+import { trips as sampleTrips } from './trip.js';
 
 const app = document.querySelector('#app');
 let started = false;
@@ -84,8 +87,13 @@ async function boot() {
   renderLoading();
   try {
     const session = await getSession();
-    if (session) await startApp();
-    else renderLogin();
+    if (session) {
+      try {
+        const state = loadTripState(localStorage, sampleTrips);
+        await initializeTripSync({ userId: session.user.id, state });
+      } catch { /* the app can still open with its local snapshot */ }
+      await startApp();
+    } else renderLogin();
   } catch {
     renderLogin();
   }

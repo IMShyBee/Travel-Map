@@ -12,6 +12,9 @@ import { buildOverview, dayColor, photosAtPlace } from './overview.js';
 import { sortedTrips, tripDayDate, validTripDate } from './trip-dates.js';
 import { loadTripState, saveTripState } from './state.js';
 import { signOut } from './auth.js';
+import { getSyncView, queueTripStateSync, subscribeSync } from './sync.js';
+import { createTripBackup, parseTripBackup } from './backup.js';
+import { backupTripState, readRecoveryState } from './sync-state.js';
 
 const icon = (name, size = 18) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#lucide-${name}"></use></svg>`;
 const iconFiles = import.meta.glob('/node_modules/lucide/icons/{arrow-right,bed-double,calendar-days,camera,check,chevron-down,chevron-right,chevron-up,clock-3,compass,flag,globe,hard-drive,images,info,locate-fixed,log-out,map,map-pin,map-pinned,maximize,minimize,minus,navigation,pencil,plane,plus,route,train-front,x}.svg', { eager: true, query: '?raw', import: 'default' });
@@ -53,6 +56,8 @@ let selectedId = null;
 let photos = [];
 let toastTimer;
 let undoAction;
+let lastSyncNotice = '';
+let pendingBackup = null;
 const day = () => days[dayIndex];
 const dateRange = (trip, count) => {
   const start = validTripDate(trip.startDate);
@@ -79,8 +84,8 @@ const photoInput = (id, attrs = '') => `<label class="secondary file-label">${ic
 $('#app').innerHTML = `<div class="svg-library" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg"><defs>${symbols}</defs></svg></div>
   <header class="topbar"><div class="top-inner">
     <a href="#" class="brand" data-action="home" aria-label="旅游星图 | Trip StarMap"><span class="brand-mark">${icon('map-pinned', 23)}</span><span>旅游星图<small>Trip StarMap</small></span></a>
-    <nav class="top-nav" aria-label="主要导航"><button class="nav-current" data-action="home">${icon('map', 17)} 行程地图</button><button data-action="album">${icon('images', 17)} 旅行相册</button><button class="nav-signout" data-action="sign-out" aria-label="退出登录" title="退出登录">${icon('log-out', 17)} <span>退出</span></button></nav>
-    <span class="local-badge storage-notice">${icon('hard-drive', 14)} 行程和照片仅保存在当前浏览器</span>
+    <nav class="top-nav" aria-label="主要导航"><button class="nav-current" data-action="home">${icon('map', 17)} 行程地图</button><button data-action="album">${icon('images', 17)} 旅行相册</button><button class="nav-backup" data-action="backup" aria-label="数据备份" title="数据备份">${icon('hard-drive', 17)} <span>备份</span></button><button class="nav-signout" data-action="sign-out" aria-label="退出登录" title="退出登录">${icon('log-out', 17)} <span>退出</span></button></nav>
+    <span class="local-badge storage-notice" role="status" aria-live="polite">${icon('hard-drive', 14)} <span id="sync-status-text">正在检查云端…</span></span>
   </div></header>
   <main class="workspace">
     <div class="page-kicker"><span></span> 我的旅行 <b>/</b> <div id="trip-location"></div></div>
@@ -183,10 +188,27 @@ function save() {
       const { name, coverTitle, coverLabel, coverImage, startDate } = currentTrip();
       sampleStates[tripId] = { days, anchors: anchors(), presentation: { name, coverTitle, coverLabel, coverImage, startDate } };
     }
-    saveTripState(localStorage, { customTrips, removedSamples, sampleStates });
+    const snapshot = saveTripState(localStorage, { customTrips, removedSamples, sampleStates });
+    queueTripStateSync(snapshot);
     return true;
   }
   catch { notify('无法写入浏览器存储，本次修改只在当前页面有效。'); return false; }
+}
+
+function renderSyncStatus(view = getSyncView()) {
+  const text = $('#sync-status-text');
+  if (!text) return;
+  const labels = {
+    checking: '正在检查云端…',
+    synced: '云端已同步',
+    saving: '正在同步…',
+    pending: '本地修改待同步',
+    offline: '离线，修改已保存在本地',
+    conflict: '同步冲突，请刷新',
+    error: '云端同步不可用',
+  };
+  text.textContent = labels[view.status] || '云端状态未知';
+  text.closest('.local-badge').dataset.sync = view.status;
 }
 
 function render() {
@@ -599,10 +621,11 @@ async function deleteTrip(id) {
   if (trip.custom) delete nextState.customTrips[id];
   else delete nextState.sampleStates[id];
   try {
-    saveTripState(localStorage, nextState);
+    const snapshot = saveTripState(localStorage, nextState);
     customTrips = nextState.customTrips;
     removedSamples = nextState.removedSamples;
     sampleStates = nextState.sampleStates;
+    queueTripStateSync(snapshot);
   } catch { notify('无法保存删除操作，请检查浏览器存储后重试。'); return; }
   delete trips[id];
   delete tripData[id];
@@ -664,6 +687,53 @@ function showAlbum() {
     return items.length ? `<section class="album-section"><h3>${safe(place.point.name)}</h3>${photoGrid(items)}</section>` : '';
   }).join('');
   showDialog(`<div class="dialog-top"><span class="eyebrow">KYOTO TRAVEL JOURNAL</span>${closeButton()}</div><h2 id="dialog-title">旅行相册</h2><p class="muted">按地点收集你的旅行照片。</p>${sections || photoGrid([])}`);
+}
+
+function tripSnapshot() {
+  return { schemaVersion: 1, customTrips, removedSamples, sampleStates };
+}
+
+function showBackup() {
+  pendingBackup = null;
+  const recovery = readRecoveryState(localStorage);
+  showDialog(`<div class="dialog-top"><span class="eyebrow">LOCAL BACKUP</span>${closeButton()}</div><h2 id="dialog-title">数据备份</h2>
+    <p class="muted">JSON 备份包含行程、点位和笔记，不包含 IndexedDB 中的照片文件。</p>
+    <div class="backup-actions"><button class="primary" data-action="export-backup">${icon('hard-drive', 16)} 下载 JSON 备份</button><label class="secondary file-label">导入 JSON<input id="backup-input" type="file" accept=".json,application/json"></label>${recovery ? '<button class="secondary" data-action="export-recovery">下载恢复副本</button>' : ''}</div>
+    ${recovery ? `<p class="muted">最近恢复副本：${safe(recovery.reason || '未知原因')} · ${safe(recovery.createdAt?.slice(0, 19).replace('T', ' ') || '')}</p>` : ''}`);
+}
+
+function downloadTripBackup(backup, prefix) {
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${prefix}-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportTripBackup() {
+  downloadTripBackup(createTripBackup(tripSnapshot()), 'travel-map-backup');
+  notify('JSON 备份已下载，照片未包含在内。');
+}
+
+function exportRecoveryBackup() {
+  const recovery = readRecoveryState(localStorage);
+  if (!recovery) return notify('没有可用的恢复副本。');
+  downloadTripBackup(createTripBackup(recovery.state, recovery.createdAt), 'travel-map-recovery');
+  notify('恢复副本已下载。');
+}
+
+async function prepareBackupImport(file) {
+  try {
+    pendingBackup = parseTripBackup(await file.text());
+    showDialog(`<div class="dialog-top"><span class="eyebrow">RESTORE BACKUP</span>${closeButton()}</div><h2 id="dialog-title">恢复这份备份？</h2>
+      <p class="delete-trip-warning">当前本地行程快照会被备份内容覆盖。现有快照会先保存为恢复副本，照片不会随 JSON 恢复。</p>
+      <div class="delete-trip-actions"><button class="secondary" data-action="close">取消</button><button class="primary" data-action="confirm-import-backup">覆盖并恢复</button></div>`);
+  } catch (error) {
+    pendingBackup = null;
+    notify(error.message || '无法读取备份文件。');
+  }
 }
 
 function showForm(point, coords, draft) {
@@ -869,6 +939,20 @@ document.addEventListener('click', async (e) => {
     case 'point': showPoint(id); break;
     case 'transport': showTransport(Number(index)); break;
     case 'album': showAlbum(); break;
+    case 'backup': showBackup(); break;
+    case 'export-backup': exportTripBackup(); break;
+    case 'export-recovery': exportRecoveryBackup(); break;
+    case 'confirm-import-backup': {
+      if (!pendingBackup) break;
+      try {
+        backupTripState(localStorage, tripSnapshot(), 'before-import');
+        const snapshot = saveTripState(localStorage, pendingBackup);
+        queueTripStateSync(snapshot);
+        pendingBackup = null;
+        location.reload();
+      } catch { notify('无法恢复备份，请检查浏览器存储空间。'); }
+      break;
+    }
     case 'close': dialog.close(); break;
     case 'visit': changeStatus(id, 'visited'); break;
     case 'skip': changeStatus(id, 'skipped'); break;
@@ -1020,6 +1104,12 @@ function refreshPhotos() {
 }
 
 document.addEventListener('change', async (e) => {
+  if (e.target.id === 'backup-input') {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) await prepareBackupImport(file);
+    return;
+  }
   if (e.target.dataset.endpoint) {
     const key = `${e.target.dataset.endpoint}Id`;
     const p = getAnchor(e.target.value);
@@ -1062,4 +1152,9 @@ document.addEventListener('keydown', (e) => {
 });
 readPhotos().then((items) => { const loaded = items.filter((p) => !photos.some((x) => x.id === p.id)).map((p) => ({ ...p, url: URL.createObjectURL(p.blob) })); photos = [...loaded, ...photos]; refreshPhotos(); }).catch(() => {});
 
+subscribeSync((view) => {
+  renderSyncStatus(view);
+  if (view.notice && view.notice !== lastSyncNotice) notify(view.notice);
+  lastSyncNotice = view.notice;
+});
 showTrip();

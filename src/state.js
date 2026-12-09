@@ -26,7 +26,7 @@ function normalizeSampleState(saved) {
   };
 }
 
-function normalizeState(state) {
+export function normalizeTripState(state) {
   return {
     schemaVersion: tripStateSchemaVersion,
     customTrips: isRecord(state?.customTrips) ? state.customTrips : {},
@@ -56,14 +56,14 @@ export function migrateLegacyTripState(storage, sampleTrips) {
     const normalized = normalizeSampleState(parseJson(readStorage(storage, trip.storageKey)));
     if (normalized) sampleStates[id] = normalized;
   }
-  return normalizeState({ customTrips, removedSamples, sampleStates });
+  return normalizeTripState({ customTrips, removedSamples, sampleStates });
 }
 
 export function loadTripState(storage, sampleTrips) {
   const saved = parseJson(readStorage(storage, tripStateKey));
   if (saved?.schemaVersion === tripStateSchemaVersion) {
     clearLegacyState(storage, sampleTrips);
-    return normalizeState(saved);
+    return normalizeTripState(saved);
   }
   const migrated = migrateLegacyTripState(storage, sampleTrips);
   try {
@@ -74,7 +74,7 @@ export function loadTripState(storage, sampleTrips) {
 }
 
 export function saveTripState(storage, state) {
-  const normalized = normalizeState(state);
+  const normalized = normalizeTripState(state);
   storage.setItem(tripStateKey, JSON.stringify(normalized));
   return normalized;
 }

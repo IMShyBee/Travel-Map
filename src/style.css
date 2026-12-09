@@ -87,5 +87,9 @@ dialog{border:1px solid var(--line);border-radius:16px;width:min(540px,calc(100%
 .auth-loading{display:grid;justify-items:center;gap:12px;color:var(--muted);font-size:13px}
 .auth-spinner{width:28px;height:28px;border:3px solid #d8e2d5;border-top-color:var(--green);border-radius:50%;animation:auth-spin .8s linear infinite}
 .nav-signout{color:#815648}
+.local-badge[data-sync="pending"],.local-badge[data-sync="saving"]{color:#8b6116}
+.local-badge[data-sync="offline"]{color:#8c5037}
+.local-badge[data-sync="conflict"],.local-badge[data-sync="error"]{color:#963e33;font-weight:650}
+.backup-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:15px}
 @keyframes auth-spin{to{transform:rotate(360deg)}}
-@media(max-width:740px){.auth-panel{padding:23px}.auth-panel h1{font-size:26px}.top-nav .nav-signout span{display:none}}
+@media(max-width:740px){.auth-panel{padding:23px}.auth-panel h1{font-size:26px}.top-nav .nav-backup span,.top-nav .nav-signout span{display:none}}
