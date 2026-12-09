@@ -50,8 +50,8 @@ function renderLogin() {
     submit.textContent = '正在登录…';
     error.hidden = true;
     try {
-      await signIn(data.get('email').trim(), data.get('password'));
-      await startApp();
+      const session = await signIn(data.get('email').trim(), data.get('password'));
+      await openSession(session);
     } catch (reason) {
       console.error('Supabase sign-in failed', reason);
       error.textContent = loginErrorMessage(reason);
@@ -60,6 +60,16 @@ function renderLogin() {
       submit.textContent = '登录';
     }
   });
+}
+
+async function openSession(session) {
+  if (!session) throw new Error('登录后未取得会话');
+  renderLoading('正在读取云端旅行计划…');
+  try {
+    const state = loadTripState(localStorage, sampleTrips);
+    await initializeTripSync({ userId: session.user.id, state });
+  } catch { /* the app can still open with its local snapshot */ }
+  await startApp();
 }
 
 async function startApp() {
@@ -87,13 +97,8 @@ async function boot() {
   renderLoading();
   try {
     const session = await getSession();
-    if (session) {
-      try {
-        const state = loadTripState(localStorage, sampleTrips);
-        await initializeTripSync({ userId: session.user.id, state });
-      } catch { /* the app can still open with its local snapshot */ }
-      await startApp();
-    } else renderLogin();
+    if (session) await openSession(session);
+    else renderLogin();
   } catch {
     renderLogin();
   }

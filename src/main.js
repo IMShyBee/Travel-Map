@@ -4,14 +4,15 @@ import { getLegs, movePoint, nextStop, trips as sampleTrips } from './trip.js';
 import { anchoredRoute, createPlan, createVisit, dayAnchors, labelsFor, placeIdOf, syncVisitPlace } from './planner.js';
 import { clock, defaultStay, scheduleDay, timePreference, visitHours } from './schedule.js';
 import { resolveCity, searchCities } from './destinations.js';
-import { readPhotos, removePhoto, removeTripPhotos, writePhoto } from './photos.js';
+import { createMediaSync } from './media-sync.js';
 import { amapSearchUrl, googleDirectionsUrl, isMobileMapDevice } from './map-links.js';
 import { isCoverImage, prepareCover } from './cover.js';
 import { transportOptions } from './transport.js';
 import { buildOverview, dayColor, photosAtPlace } from './overview.js';
 import { sortedTrips, tripDayDate, validTripDate } from './trip-dates.js';
 import { loadTripState, saveTripState } from './state.js';
-import { signOut } from './auth.js';
+import { getSession, signOut, supabase } from './auth.js';
+import { readPhotos, removePhoto, writePhoto } from './photos.js';
 import { getSyncView, queueTripStateSync, subscribeSync } from './sync.js';
 import { createTripBackup, parseTripBackup } from './backup.js';
 import { backupTripState, readRecoveryState } from './sync-state.js';
@@ -32,10 +33,11 @@ const anchorTypes = { hotel: ['酒店', 'bed-double'], station: ['火车站', 't
 const tripData = Object.fromEntries(Object.entries(trips).map(([id, trip]) => {
   if (trip.custom) return [id, trip.days];
   const saved = sampleStates[id];
-  const { name, coverTitle, coverLabel, coverImage, startDate } = saved?.presentation || {};
+  const { name, coverTitle, coverLabel, coverImage, coverMediaId, startDate } = saved?.presentation || {};
   trips[id] = { ...trip, ...(typeof name === 'string' && name ? { name } : {}), ...(typeof coverTitle === 'string' && coverTitle ? { coverTitle } : {}), ...(typeof coverLabel === 'string' ? { coverLabel } : {}), ...(isCoverImage(coverImage) ? { coverImage } : {}), anchors: Array.isArray(saved?.anchors) ? saved.anchors : [] };
   const savedDays = saved?.days;
   trips[id].startDate = validTripDate(startDate);
+  trips[id].coverMediaId = typeof coverMediaId === 'string' ? coverMediaId : undefined;
   return [id, Array.isArray(savedDays) && savedDays.length ? savedDays : structuredClone(trip.days)];
 }));
 const requestedTrip = new URLSearchParams(location.search).get('trip');
@@ -54,6 +56,7 @@ let mapExpanded = false;
 let relocating = null;
 let selectedId = null;
 let photos = [];
+const coverURLs = new Map();
 let toastTimer;
 let undoAction;
 let lastSyncNotice = '';
@@ -85,7 +88,7 @@ $('#app').innerHTML = `<div class="svg-library" aria-hidden="true"><svg xmlns="h
   <header class="topbar"><div class="top-inner">
     <a href="#" class="brand" data-action="home" aria-label="旅游星图 | Trip StarMap"><span class="brand-mark">${icon('map-pinned', 23)}</span><span>旅游星图<small>Trip StarMap</small></span></a>
     <nav class="top-nav" aria-label="主要导航"><button class="nav-current" data-action="home">${icon('map', 17)} 行程地图</button><button data-action="album">${icon('images', 17)} 旅行相册</button><button class="nav-backup" data-action="backup" aria-label="数据备份" title="数据备份">${icon('hard-drive', 17)} <span>备份</span></button><button class="nav-signout" data-action="sign-out" aria-label="退出登录" title="退出登录">${icon('log-out', 17)} <span>退出</span></button></nav>
-    <span class="local-badge storage-notice" role="status" aria-live="polite">${icon('hard-drive', 14)} <span id="sync-status-text">正在检查云端…</span></span>
+    <span class="local-badge storage-notice">${icon('hard-drive', 14)} <span id="sync-status-text" role="status">正在检查云端…</span><button class="secondary" id="media-status" data-action="retry-media">同步照片</button></span>
   </div></header>
   <main class="workspace">
     <div class="page-kicker"><span></span> 我的旅行 <b>/</b> <div id="trip-location"></div></div>
@@ -185,8 +188,8 @@ function notify(message, undo) {
 function save() {
   try {
     if (!currentTrip().custom) {
-      const { name, coverTitle, coverLabel, coverImage, startDate } = currentTrip();
-      sampleStates[tripId] = { days, anchors: anchors(), presentation: { name, coverTitle, coverLabel, coverImage, startDate } };
+      const { name, coverTitle, coverLabel, coverImage, coverMediaId, startDate } = currentTrip();
+      sampleStates[tripId] = { days, anchors: anchors(), presentation: { name, coverTitle, coverLabel, coverImage, coverMediaId, startDate } };
     }
     const snapshot = saveTripState(localStorage, { customTrips, removedSamples, sampleStates });
     queueTripStateSync(snapshot);
@@ -237,8 +240,9 @@ function render() {
   const range = dateRange(trip, days.length);
   if (range) $('#cover-duration').textContent = `${range} · ${days.length} 天`;
   cover.hidden = !overview || world;
-  cover.style.backgroundImage = isCoverImage(trip.coverImage) ? `linear-gradient(90deg,#142822d9,#182b2340),url("${trip.coverImage}")` : '';
-  cover.classList.toggle('custom-cover', isCoverImage(trip.coverImage));
+  const coverURL = coverURLs.get(trip.coverMediaId) || (isCoverImage(trip.coverImage) ? trip.coverImage : '');
+  cover.style.backgroundImage = coverURL ? `linear-gradient(90deg,#142822d9,#182b2340),url("${coverURL}")` : '';
+  cover.classList.toggle('custom-cover', !!coverURL);
   if (world) $('#trip-select').innerHTML = '<option value="" selected disabled>选择旅行计划</option>' + sortedTrips(trips).map(([id, t]) => `<option value="${safe(id)}">${safe(t.name)}</option>`).join('');
   renderPlanner();
   $('#day-tabs').hidden = overview;
@@ -569,7 +573,7 @@ function showEditTrip() {
       <label>封面主标题<input name="coverTitle" maxlength="40" value="${safe(trip.coverTitle)}" required></label>
       <label>封面副标题<input name="coverLabel" maxlength="60" value="${safe(trip.coverLabel)}" placeholder="留空则不显示"></label>
       <label>更换封面背景图<input type="file" name="image" accept="image/jpeg,image/png,image/webp,image/avif,image/gif"></label>
-      ${isCoverImage(trip.coverImage) ? '<label class="reset-cover"><input type="checkbox" name="resetImage"> 恢复默认封面</label>' : ''}
+      ${trip.coverMediaId || isCoverImage(trip.coverImage) ? '<label class="reset-cover"><input type="checkbox" name="resetImage"> 恢复默认封面</label>' : ''}
       <p class="muted">结束日期按现有旅行天数计算。封面图片压缩后保存在当前浏览器，不需要上传。</p>
       <p class="form-error" role="alert" hidden></p><button class="primary" type="submit">保存计划</button>
     </form>`);
@@ -593,8 +597,9 @@ async function updateTripPresentation(form) {
     const image = fields.get('image');
     const coverImage = image?.size ? await prepareCover(image) : fields.has('resetImage') ? undefined : trip.coverImage;
     if (!form.isConnected || !dialog.open || trip !== currentTrip()) return;
-    const snapshot = { name: trip.name, coverTitle: trip.coverTitle, coverLabel: trip.coverLabel, coverImage: trip.coverImage, startDate: trip.startDate };
-    Object.assign(trip, { name, coverTitle, coverLabel, coverImage, startDate });
+    const snapshot = { name: trip.name, coverTitle: trip.coverTitle, coverLabel: trip.coverLabel, coverImage: trip.coverImage, coverMediaId: trip.coverMediaId, startDate: trip.startDate };
+    const changedCover = image?.size || fields.has('resetImage');
+    Object.assign(trip, { name, coverTitle, coverLabel, coverImage, coverMediaId: changedCover ? undefined : trip.coverMediaId, startDate });
     if (!save()) {
       Object.assign(trip, snapshot);
       throw new Error('未保存。浏览器存储可能已满，请试试较小的封面图片。');
@@ -602,6 +607,7 @@ async function updateTripPresentation(form) {
     dialog.close(); render();
     $('[data-action="edit-trip"]').focus({ preventScroll: true });
     notify('计划已更新');
+    if (changedCover) void syncMedia();
   } catch (e) {
     error.textContent = e instanceof DOMException ? '无法读取这张封面图片，请换一张试试。' : e.message;
     error.hidden = false;
@@ -612,7 +618,7 @@ async function deleteTrip(id) {
   if (!id || id !== tripId) return;
   const trip = currentTrip();
   const sample = Object.hasOwn(sampleTrips, id) ? sampleTrips[id] : null;
-  const pointIds = new Set([...days, ...(sample?.days || [])].flatMap((d) => d.points).concat(candidates(), anchors()).map((p) => p.id));
+  const pointIds = new Set([...days, ...(sample?.days || [])].flatMap((d) => d.points).concat(candidates(), anchors()).flatMap(p => [p.id, placeIdOf(p)]));
   const nextState = {
     customTrips: trip.custom ? { ...customTrips } : customTrips,
     removedSamples: trip.custom ? removedSamples : [...removedSamples, id],
@@ -642,12 +648,9 @@ async function deleteTrip(id) {
   $('[data-action="new-trip"]').focus({ preventScroll: true });
   notify('已删除旅行计划');
   try {
-    await removeTripPhotos(id, pointIds);
-    photos = photos.filter((p) => {
-      if (p.tripId !== id && (p.tripId || !pointIds.has(p.pointId))) return true;
-      URL.revokeObjectURL(p.url);
-      return false;
-    });
+    await media.remove(p => p.tripId === id || (!p.tripId && pointIds.has(p.pointId || p.placeId)), id);
+    await loadMedia();
+    void syncMedia();
   } catch { notify('旅行计划已删除，但未能清理浏览器中的照片。'); }
 }
 
@@ -874,6 +877,7 @@ document.addEventListener('click', async (e) => {
   e.preventDefault();
   const { action, id, index, offset } = control.dataset;
   switch (action) {
+    case 'retry-media': void syncMedia(); break;
     case 'home': showTrip(); break;
     case 'world': toggleWorld(); break;
     case 'sign-out': {
@@ -1019,10 +1023,10 @@ document.addEventListener('click', async (e) => {
     case 'photo-remove': {
       const picture = photos.find((x) => x.id === id);
       try {
-        await removePhoto(id);
+        await media.remove(p => p.id === id);
         photos = photos.filter((x) => x.id !== id);
         if (picture) URL.revokeObjectURL(picture.url);
-        refreshPhotos(); notify('已移除照片');
+        refreshPhotos(); notify('已移除照片，正在同步'); void syncMedia();
       } catch { notify('无法移除照片，请重试。'); }
       break;
     }
@@ -1135,11 +1139,12 @@ document.addEventListener('change', async (e) => {
     if (!/^image\/(jpeg|png|webp|gif|avif)$/.test(file.type) || file.size > 15 * 1024 * 1024) continue;
     if (!Object.hasOwn(trips, owner)) break;
     const photo = { id: uid(), tripId: owner, ...location, name: file.name, blob: file };
-    try { await writePhoto(photo); photos.push({ ...photo, url: URL.createObjectURL(file) }); added++; }
+    try { await media.add(photo); added++; }
     catch { /* Report the number actually saved. */ }
   }
-  input.value = ''; input.disabled = false; refreshPhotos();
-  notify(added === files.length ? `已保存 ${added} 张照片` : `已保存 ${added}/${files.length} 张。请检查格式、存储空间和单张 15 MB 限制。`);
+  input.value = ''; input.disabled = false;
+  if (added) { await loadMedia(); void syncMedia(); }
+  notify(added === files.length ? `已保存 ${added} 张照片，正在同步` : `已保存 ${added}/${files.length} 张。请检查格式、存储空间和单张 15 MB 限制。`);
 });
 
 dialog.addEventListener('click', (e) => { if (e.target === dialog) { const r = dialog.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close(); } });
@@ -1150,11 +1155,103 @@ document.addEventListener('keydown', (e) => {
   else if (picking) finishPicking();
   else if (mapExpanded) setMapExpanded(false);
 });
-readPhotos().then((items) => { const loaded = items.filter((p) => !photos.some((x) => x.id === p.id)).map((p) => ({ ...p, url: URL.createObjectURL(p.blob) })); photos = [...loaded, ...photos]; refreshPhotos(); }).catch(() => {});
+function tripForMedia(item) {
+  if (item.tripId && Object.hasOwn(trips, item.tripId)) return item.tripId;
+  for (const [id, trip] of Object.entries(trips)) {
+    const points = [...tripData[id].flatMap(d => d.points), ...(trip.anchors || []), ...(trip.candidates || [])];
+    if (points.some(p => item.pointId ? p.id === item.pointId : placeIdOf(p) === item.placeId)) return id;
+  }
+  return null;
+}
 
+const media = createMediaSync({ tripFor: tripForMedia, canDeleteTrip: id => !Object.hasOwn(trips, id) && getSyncView().status === 'synced', onChange: loadMedia, onStatus: text => { $('#media-status').textContent = text; }, getOwner: async () => (await getSession())?.user.id, client: supabase, cache: { readPhotos, removePhoto, writePhoto } });
+
+async function loadMedia() {
+  const items = await media.cached();
+  const old = new Map(photos.map(p => [p.id, p.url]));
+  photos = items.filter(p => p.blob && p.kind !== 'cover').map(p => {
+    const url = old.get(p.id) || URL.createObjectURL(p.blob);
+    old.delete(p.id);
+    return { ...p, url };
+  });
+  for (const url of old.values()) URL.revokeObjectURL(url);
+  const covers = items.filter(p => p.blob && p.kind === 'cover');
+  for (const [id, url] of coverURLs) {
+    if (!covers.some(p => p.id === id)) { URL.revokeObjectURL(url); coverURLs.delete(id); }
+  }
+  for (const p of covers) if (!coverURLs.has(p.id)) coverURLs.set(p.id, URL.createObjectURL(p.blob));
+  const trip = currentTrip();
+  if (trip?.coverMediaId && coverURLs.has(trip.coverMediaId)) {
+    $('.trip-cover').style.backgroundImage = `linear-gradient(90deg,#142822d9,#182b2340),url("${coverURLs.get(trip.coverMediaId)}")`;
+    $('.trip-cover').classList.add('custom-cover');
+  }
+  refreshPhotos();
+}
+
+let syncingMedia = false;
+let syncMediaAgain = false;
+async function syncMedia() {
+  if (syncingMedia) { syncMediaAgain = true; return; }
+  syncingMedia = true;
+  try {
+    // Migrate covers one at a time and retain the embedded fallback until upload succeeds.
+    const staged = [];
+    let coverFailed = false;
+    for (const [id, trip] of Object.entries(trips)) {
+      if (!isCoverImage(trip.coverImage)) continue;
+      try {
+        const data = trip.coverImage;
+        const blob = await (await fetch(data)).blob();
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${id}:${data}`));
+        const mediaId = 'cover-' + [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+        await media.add({ id: mediaId, tripId: id, kind: 'cover', name: 'cover.jpg', blob });
+        staged.push({ id, trip, data, mediaId });
+      } catch { coverFailed = true; }
+    }
+    await media.retry();
+    if (coverFailed) $('#media-status').textContent = '封面待同步 · 点击重试';
+    const synced = new Set((await media.cached()).filter(p => p.synced).map(p => p.id));
+    if (getSyncView().status === 'conflict') return;
+    const changes = [];
+    for (const { id, trip, data, mediaId } of staged) {
+      if (!synced.has(mediaId) || trips[id] !== trip || trip.coverImage !== data) continue;
+      changes.push({ id, trip, data, previousId: trip.coverMediaId, prior: sampleStates[id] });
+      trip.coverMediaId = mediaId;
+      delete trip.coverImage;
+      if (!trip.custom) {
+        const prior = sampleStates[id] || {};
+        const presentation = { ...prior.presentation, coverMediaId: mediaId };
+        delete presentation.coverImage;
+        sampleStates[id] = { ...prior, presentation };
+      }
+    }
+    if (changes.length) {
+      if (!save()) {
+        for (const { id, trip, data, previousId, prior } of changes) {
+          Object.assign(trip, { coverImage: data, coverMediaId: previousId });
+          if (prior) sampleStates[id] = prior; else delete sampleStates[id];
+        }
+        $('#media-status').textContent = '封面待同步 · 点击重试';
+      }
+      await loadMedia();
+    }
+  } catch { $('#media-status').textContent = '照片待同步 · 点击重试'; }
+  finally {
+    syncingMedia = false;
+    if (syncMediaAgain) { syncMediaAgain = false; void syncMedia(); }
+  }
+}
+
+window.addEventListener('online', () => void syncMedia());
+loadMedia().catch(() => {});
+
+let lastTripSyncStatus;
 subscribeSync((view) => {
   renderSyncStatus(view);
+  if (view.status === 'synced' && lastTripSyncStatus !== 'synced') void syncMedia();
+  lastTripSyncStatus = view.status;
   if (view.notice && view.notice !== lastSyncNotice) notify(view.notice);
   lastSyncNotice = view.notice;
 });
+if (getSyncView().status !== 'synced') void syncMedia();
 showTrip();
