@@ -141,6 +141,32 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
   }
 
   return {
+    async exportItems(tripId, matches, coverId) {
+      const userId = await owner();
+      if (!userId) throw new Error('需要登录');
+      return enqueue(async () => {
+        let remote;
+        try { remote = await list(userId); }
+        catch { throw new Error('暂时无法核对云端照片。请联网后再导出完整备份。'); }
+        const include = p => (!p.tripId || p.tripId === tripId) && (p.kind === 'cover' ? p.id === coverId : matches(p));
+        const items = new Map();
+        const removed = new Set();
+        for (const p of await readPhotos()) {
+          if ((p.owner && p.owner !== userId) || !include(p)) continue;
+          if (p.deleted) removed.add(p.id);
+          else if (!remote.get(p.id)?.deleted) items.set(p.id, p);
+        }
+        for (const row of remote.values()) {
+          const p = { id: row.id, tripId: row.trip_id, pointId: row.point_id, placeId: row.place_id, name: row.name, kind: row.kind };
+          if (row.deleted || removed.has(row.id) || !include(p)) continue;
+          if (await normalizeImage(items.get(row.id)?.blob).catch(() => null)) continue;
+          const result = await request(files.download(mediaPath(userId, row.id), {}, { cache: 'no-store' }), 90_000);
+          if (result.error) throw new Error(`无法下载「${p.name}」，未生成不完整的备份。`);
+          items.set(row.id, { ...p, blob: result.data });
+        }
+        return [...items.values()];
+      });
+    },
     async retryImages(ids) {
       const userId = await owner();
       if (!userId || !ids.size) return;
@@ -149,6 +175,15 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
       });
     },
     retry: () => enqueue(reconcile).catch(() => onStatus('照片待同步 · 点击重试')),
+    async importBatch(photos, commit) {
+      const userId = await owner();
+      if (!userId) throw new Error('需要登录');
+      return enqueue(async () => {
+        await cache.writePhotos(photos.map(photo => ({ ...photo, owner: userId })));
+        try { commit(); }
+        catch (error) { await cache.removePhotos(photos.map(photo => photo.id)); throw error; }
+      });
+    },
     async add(photo) {
       const userId = await owner();
       if (!userId) throw new Error('需要登录');

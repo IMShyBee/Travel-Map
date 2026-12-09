@@ -19,6 +19,14 @@ async function run(mode, action) {
 
 export const readPhotos = () => run('readonly', (store) => store.getAll());
 export const writePhoto = (photo) => run('readwrite', (store) => store.put(photo));
+export const writePhotos = (photos) => run('readwrite', (store) => {
+  for (const photo of photos) store.put(photo);
+  return {};
+});
+export const removePhotos = (ids) => run('readwrite', (store) => {
+  for (const id of ids) store.delete(id);
+  return {};
+});
 export const removePhoto = (id) => run('readwrite', (store) => store.delete(id));
 
 export const removeTripPhotos = (tripId, pointIds) => run('readwrite', (store) => {

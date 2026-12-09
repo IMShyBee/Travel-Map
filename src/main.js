@@ -13,7 +13,7 @@ import { buildOverview, dayColor, photosAtPlace } from './overview.js';
 import { sortedTrips, tripDayDate, validTripDate } from './trip-dates.js';
 import { loadTripState, saveTripState } from './state.js';
 import { getSession, signOut, supabase } from './auth.js';
-import { readPhotos, removePhoto, writePhoto } from './photos.js';
+import { readPhotos, removePhoto, removePhotos, writePhoto, writePhotos } from './photos.js';
 import { getSyncView, queueTripStateSync, subscribeSync } from './sync.js';
 import { createTripBackup, parseTripBackup } from './backup.js';
 import { backupTripState, readRecoveryState } from './sync-state.js';
@@ -64,6 +64,7 @@ let toastTimer;
 let undoAction;
 let lastSyncNotice = '';
 let pendingBackup = null;
+let pendingTripZip = null;
 const day = () => days[dayIndex];
 const dateRange = (trip, count) => {
   const start = validTripDate(trip.startDate);
@@ -701,8 +702,11 @@ function tripSnapshot() {
 
 function showBackup() {
   pendingBackup = null;
+  pendingTripZip = null;
   const recovery = readRecoveryState(localStorage);
   showDialog(`<div class="dialog-top"><span class="eyebrow">LOCAL BACKUP</span>${closeButton()}</div><h2 id="dialog-title">数据备份</h2>
+    <p class="muted">旅行 ZIP 包含当前旅行的行程、笔记、照片和自定义封面。导入会创建新计划，不覆盖现有旅行。</p>
+    <div class="backup-actions"><button class="primary" data-action="export-trip-zip" ${currentTrip() ? '' : 'disabled'}>${icon('hard-drive', 16)} 下载当前旅行 ZIP</button><label class="secondary file-label">导入旅行 ZIP<input id="trip-zip-input" type="file" accept=".zip,application/zip"></label></div>
     <p class="muted">JSON 备份包含行程、点位和笔记，不包含 IndexedDB 中的照片文件。</p>
     <div class="backup-actions"><button class="primary" data-action="export-backup">${icon('hard-drive', 16)} 下载 JSON 备份</button><label class="secondary file-label">导入 JSON<input id="backup-input" type="file" accept=".json,application/json"></label>${recovery ? '<button class="secondary" data-action="export-recovery">下载恢复副本</button>' : ''}</div>
     ${recovery ? `<p class="muted">最近恢复副本：${safe(recovery.reason || '未知原因')} · ${safe(recovery.createdAt?.slice(0, 19).replace('T', ' ') || '')}</p>` : ''}`);
@@ -710,12 +714,85 @@ function showBackup() {
 
 function downloadTripBackup(backup, prefix) {
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  downloadFile(blob, `${prefix}-${new Date().toISOString().slice(0, 10)}.json`);
+}
+
+function downloadFile(blob, name) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${prefix}-${new Date().toISOString().slice(0, 10)}.json`;
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function exportCurrentTripZip(button) {
+  const id = tripId, current = currentTrip();
+  if (!current || button.disabled) return;
+  const { coverImage, coverMediaId, name, location, center, startDate, coverTitle, coverLabel, preset } = current;
+  const trip = structuredClone({ name, location, center, startDate, coverTitle, coverLabel, preset, days, anchors: anchors(), candidates: candidates() });
+  const points = [...trip.days.flatMap(d => d.points), ...trip.anchors, ...trip.candidates];
+  const pointIds = new Set(points.map(p => p.id));
+  const placeIds = new Set(points.map(placeIdOf));
+  button.disabled = true;
+  try {
+    const { packTripZip } = await import('./trip-zip.js');
+    const cached = await media.exportItems(id, p => p.placeId ? placeIds.has(p.placeId) : pointIds.has(p.pointId), coverMediaId);
+    if (!button.isConnected || !dialog.open) return;
+    const items = cached.filter(p => p.kind !== 'cover');
+    if (isCoverImage(coverImage)) items.push({ kind: 'cover', name: 'cover.jpg', blob: await (await fetch(coverImage)).blob() });
+    else if (coverMediaId) {
+      const cover = cached.find(p => p.id === coverMediaId);
+      if (!cover?.blob) throw new Error('封面还未下载，请同步照片后重试。');
+      items.push(cover);
+    }
+    const zip = await packTripZip(trip, items);
+    if (!button.isConnected || !dialog.open) return;
+    downloadFile(new Blob([zip], { type: 'application/zip' }), `${name.replace(/[\\/:*?"<>|]/g, '-')}-${new Date().toISOString().slice(0, 10)}.zip`);
+    notify('完整旅行备份已下载，请妥善保管。');
+  } catch (error) { notify(error.message || '未能导出旅行 ZIP。'); }
+  finally { button.disabled = false; }
+}
+
+async function previewTripZip(input) {
+  const file = input.files[0];
+  if (!file) return;
+  input.disabled = true;
+  pendingTripZip = null;
+  try {
+    const { unpackTripZip } = await import('./trip-zip.js');
+    const data = await unpackTripZip(file, uid);
+    if (!input.isConnected || !dialog.open) return;
+    pendingTripZip = data;
+    const { trip, media: images } = data;
+    showDialog(`<div class="dialog-top"><span class="eyebrow">RESTORE TRIP ZIP</span>${closeButton()}</div><h2 id="dialog-title">导入旅行副本</h2><p><strong>${safe(trip.name)}</strong> · ${trip.days.length} 天 · ${images.filter(p => p.kind === 'photo').length} 张照片${trip.coverMediaId ? ' · 含封面' : ''}</p><p class="muted">将新建一份旅行计划，不会覆盖原数据。导入的照片随新旅行同步到当前账号。</p><div class="delete-trip-actions"><button class="secondary" data-action="close">取消</button><button class="primary" data-action="confirm-trip-zip">导入为新旅行</button></div>`);
+  } catch (error) { notify(error.message || '无法读取旅行 ZIP。'); }
+  finally { input.disabled = false; input.value = ''; }
+}
+
+async function importTripZip(button) {
+  if (!pendingTripZip || button.disabled) return;
+  button.disabled = true;
+  const { trip, media: images } = pendingTripZip;
+  const id = uid();
+  const copy = { ...trip, name: `${trip.name.slice(0, 35)}（副本）` };
+  try {
+    await media.importBatch(images.map(p => ({ ...p, tripId: id })), () => {
+      if (!dialog.open || !button.isConnected) throw new Error('已取消导入。');
+      const nextTrips = { ...customTrips, [id]: copy };
+      const snapshot = saveTripState(localStorage, { customTrips: nextTrips, removedSamples, sampleStates });
+      customTrips = nextTrips;
+      trips[id] = copy;
+      tripData[id] = copy.days;
+      queueTripStateSync(snapshot);
+    });
+  } catch (error) { notify(error.message || '导入失败，请检查浏览器存储空间。'); return; }
+  finally { button.disabled = false; }
+  pendingTripZip = null;
+  dialog.close(); selectTrip(id);
+  await loadMedia().catch(() => {});
+  void syncMedia();
+  notify('已恢复为新旅行，原计划未修改。');
 }
 
 function exportTripBackup() {
@@ -951,6 +1028,8 @@ document.addEventListener('click', async (e) => {
     case 'album': showAlbum(); break;
     case 'backup': showBackup(); break;
     case 'export-backup': exportTripBackup(); break;
+    case 'export-trip-zip': await exportCurrentTripZip(control); break;
+    case 'confirm-trip-zip': await importTripZip(control); break;
     case 'export-recovery': exportRecoveryBackup(); break;
     case 'confirm-import-backup': {
       if (!pendingBackup) break;
@@ -1114,6 +1193,7 @@ function refreshPhotos() {
 }
 
 document.addEventListener('change', async (e) => {
+  if (e.target.id === 'trip-zip-input') { await previewTripZip(e.target); return; }
   if (e.target.id === 'backup-input') {
     const file = e.target.files[0];
     e.target.value = '';
@@ -1190,7 +1270,7 @@ document.addEventListener('error', event => {
 const media = createMediaSync({ tripFor: tripForMedia, canDeleteTrip: id => !Object.hasOwn(trips, id) && getSyncView().status === 'synced', onChange: loadMedia, onStatus: (text, detail) => {
   if (!detail && text === '照片已同步' && brokenPhotoIds.size) showMediaStatus('照片显示失败 · 点击重试', '这台设备无法显示部分照片。点击可重新下载。');
   else showMediaStatus(text, detail);
-}, getOwner: async () => (await getSession())?.user.id, client: supabase, cache: { readPhotos, removePhoto, writePhoto } });
+}, getOwner: async () => (await getSession())?.user.id, client: supabase, cache: { readPhotos, removePhoto, removePhotos, writePhoto, writePhotos } });
 
 async function loadMedia() {
   const items = await media.cached();
