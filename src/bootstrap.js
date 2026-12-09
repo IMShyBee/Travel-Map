@@ -1,0 +1,96 @@
+import mapPinned from 'lucide/icons/map-pinned.svg?raw';
+import './style.css';
+import { authConfigured, getSession, signIn } from './auth.js';
+
+const app = document.querySelector('#app');
+let started = false;
+
+const brand = `<span class="brand-mark auth-brand-mark">${mapPinned}</span><span>旅游星图<small>Trip StarMap</small></span>`;
+
+function renderLoading(message = '正在连接旅行账号…') {
+  app.innerHTML = `<main class="auth-page"><div class="auth-loading" role="status"><span class="auth-spinner" aria-hidden="true"></span><p>${message}</p></div></main>`;
+}
+
+function renderConfigError() {
+  app.innerHTML = `<main class="auth-page"><section class="auth-panel">
+    <div class="auth-brand">${brand}</div>
+    <span class="eyebrow">CLOUD CONFIGURATION</span>
+    <h1>云端尚未配置</h1>
+    <p>缺少 Supabase 项目地址或 Publishable Key。请完成环境配置后重新打开页面。</p>
+  </section></main>`;
+}
+
+function renderLogin() {
+  app.innerHTML = `<main class="auth-page"><section class="auth-panel" aria-labelledby="login-title">
+    <div class="auth-brand">${brand}</div>
+    <span class="eyebrow">PRIVATE TRAVEL SPACE</span>
+    <h1 id="login-title">登录旅行星图</h1>
+    <p class="auth-intro">使用你的旅行账号，在电脑和手机之间继续同一份计划。</p>
+    <form id="login-form" class="auth-form">
+      <label>邮箱<input name="email" type="email" autocomplete="username" required autofocus></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="auth-error" role="alert" hidden></p>
+      <button class="primary auth-submit" type="submit">登录</button>
+    </form>
+    <p class="auth-note">账号由管理员创建，不开放公开注册。</p>
+  </section></main>`;
+
+  const form = document.querySelector('#login-form');
+  const error = form.querySelector('.auth-error');
+  const submit = form.querySelector('[type="submit"]');
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const data = new FormData(form);
+    submit.disabled = true;
+    submit.textContent = '正在登录…';
+    error.hidden = true;
+    try {
+      await signIn(data.get('email').trim(), data.get('password'));
+      await startApp();
+    } catch (reason) {
+      error.textContent = /invalid login credentials/i.test(reason?.message)
+        ? '邮箱或密码不正确。'
+        : /email not confirmed/i.test(reason?.message)
+          ? '账号尚未确认，请在 Supabase 后台完成确认。'
+          : '暂时无法登录，请检查网络后重试。';
+      error.hidden = false;
+      submit.disabled = false;
+      submit.textContent = '登录';
+    }
+  });
+}
+
+async function startApp() {
+  if (started) return;
+  started = true;
+  renderLoading('正在打开旅行计划…');
+  try {
+    await import('./main.js');
+  } catch {
+    started = false;
+    app.innerHTML = `<main class="auth-page"><section class="auth-panel">
+      <div class="auth-brand">${brand}</div>
+      <span class="eyebrow">STARTUP ERROR</span>
+      <h1>无法打开旅行计划</h1>
+      <p>请刷新页面重试。若问题持续出现，请检查浏览器控制台和云端配置。</p>
+    </section></main>`;
+  }
+}
+
+async function boot() {
+  if (!authConfigured) {
+    renderConfigError();
+    return;
+  }
+  renderLoading();
+  try {
+    const session = await getSession();
+    if (session) await startApp();
+    else renderLogin();
+  } catch {
+    renderLogin();
+  }
+}
+
+boot();

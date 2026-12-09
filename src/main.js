@@ -11,10 +11,10 @@ import { transportOptions } from './transport.js';
 import { buildOverview, dayColor, photosAtPlace } from './overview.js';
 import { sortedTrips, tripDayDate, validTripDate } from './trip-dates.js';
 import { loadTripState, saveTripState } from './state.js';
-import './style.css';
+import { signOut } from './auth.js';
 
 const icon = (name, size = 18) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#lucide-${name}"></use></svg>`;
-const iconFiles = import.meta.glob('/node_modules/lucide/icons/{arrow-right,bed-double,calendar-days,camera,check,chevron-down,chevron-right,chevron-up,clock-3,compass,flag,globe,hard-drive,images,info,locate-fixed,map,map-pin,map-pinned,maximize,minimize,minus,navigation,pencil,plane,plus,route,train-front,x}.svg', { eager: true, query: '?raw', import: 'default' });
+const iconFiles = import.meta.glob('/node_modules/lucide/icons/{arrow-right,bed-double,calendar-days,camera,check,chevron-down,chevron-right,chevron-up,clock-3,compass,flag,globe,hard-drive,images,info,locate-fixed,log-out,map,map-pin,map-pinned,maximize,minimize,minus,navigation,pencil,plane,plus,route,train-front,x}.svg', { eager: true, query: '?raw', import: 'default' });
 const symbols = Object.entries(iconFiles).map(([path, raw]) => {
   const name = path.split('/').at(-1).replace('.svg', '');
   return `<symbol id="lucide-${name}" viewBox="0 0 24 24">${raw.slice(raw.indexOf('>', raw.indexOf('<svg')) + 1, raw.indexOf('</svg>'))}</symbol>`;
@@ -79,7 +79,7 @@ const photoInput = (id, attrs = '') => `<label class="secondary file-label">${ic
 $('#app').innerHTML = `<div class="svg-library" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg"><defs>${symbols}</defs></svg></div>
   <header class="topbar"><div class="top-inner">
     <a href="#" class="brand" data-action="home" aria-label="旅游星图 | Trip StarMap"><span class="brand-mark">${icon('map-pinned', 23)}</span><span>旅游星图<small>Trip StarMap</small></span></a>
-    <nav class="top-nav" aria-label="主要导航"><button class="nav-current" data-action="home">${icon('map', 17)} 行程地图</button><button data-action="album">${icon('images', 17)} 旅行相册</button></nav>
+    <nav class="top-nav" aria-label="主要导航"><button class="nav-current" data-action="home">${icon('map', 17)} 行程地图</button><button data-action="album">${icon('images', 17)} 旅行相册</button><button class="nav-signout" data-action="sign-out" aria-label="退出登录" title="退出登录">${icon('log-out', 17)} <span>退出</span></button></nav>
     <span class="local-badge storage-notice">${icon('hard-drive', 14)} 行程和照片仅保存在当前浏览器</span>
   </div></header>
   <main class="workspace">
@@ -806,6 +806,11 @@ document.addEventListener('click', async (e) => {
   switch (action) {
     case 'home': showTrip(); break;
     case 'world': toggleWorld(); break;
+    case 'sign-out': {
+      try { await signOut(); location.reload(); }
+      catch { notify('退出登录失败，请重试。'); }
+      break;
+    }
     case 'fit': if (relocating) map.panTo(relocating.coords); else if (picking === 'visits') fitRoute(); else showTrip(); break;
     case 'map-expand': if (relocating) finishRelocation(false); else setMapExpanded(!mapExpanded); break;
     case 'retry-map': {

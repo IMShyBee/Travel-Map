@@ -71,3 +71,21 @@ dialog{border:1px solid var(--line);border-radius:16px;width:min(540px,calc(100%
 .page-heading>div:first-child{min-width:0}.page-heading .trip-tools{flex:0 1 auto;justify-content:flex-end}
 @media(max-width:740px){.map-slot{grid-row:1}.map-expanded .map-legend{bottom:83px}.page-heading{flex-wrap:wrap;gap:8px}.page-heading .trip-tools{justify-content:flex-start}.trip-tools select{font-size:11px;padding:6px 7px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+.auth-page{min-height:100dvh;display:grid;place-items:center;padding:24px;background:linear-gradient(135deg,#edf2e9,#f8f8f2 55%,#f3ece5)}
+.auth-panel{width:min(440px,100%);padding:30px;border:1px solid #dfe6da;border-radius:8px;background:var(--white);box-shadow:0 18px 55px #293e321a}
+.auth-brand{display:flex;align-items:center;gap:11px;margin-bottom:28px;font-size:18px;font-weight:800;letter-spacing:.065em}
+.auth-brand small{display:block;margin-top:2px;font-size:8px;letter-spacing:.16em;color:var(--muted)}
+.auth-brand-mark{width:40px;height:40px;border-radius:8px;color:#fff;background:var(--green)}
+.auth-brand-mark svg{width:23px;height:23px}
+.auth-panel h1{margin:5px 0 9px;font-family:"Songti SC","SimSun",serif;font-size:30px;color:#243d33}
+.auth-intro,.auth-panel>p{color:var(--muted);line-height:1.65}
+.auth-form{display:grid;gap:13px;margin-top:22px}
+.auth-form label{display:grid;gap:6px;font-size:13px;font-weight:650}
+.auth-submit{width:100%;margin-top:3px;padding:10px}
+.auth-error{margin:0;color:#963e33;font-size:12px}
+.auth-note{margin:18px 0 0;padding-top:15px;border-top:1px solid var(--line);font-size:11px}
+.auth-loading{display:grid;justify-items:center;gap:12px;color:var(--muted);font-size:13px}
+.auth-spinner{width:28px;height:28px;border:3px solid #d8e2d5;border-top-color:var(--green);border-radius:50%;animation:auth-spin .8s linear infinite}
+.nav-signout{color:#815648}
+@keyframes auth-spin{to{transform:rotate(360deg)}}
+@media(max-width:740px){.auth-panel{padding:23px}.auth-panel h1{font-size:26px}.top-nav .nav-signout span{display:none}}
