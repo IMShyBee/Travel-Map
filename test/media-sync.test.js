@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMediaSync } from '../src/media-sync.js';
 
-function setup() {
+function setup({ missingIsError = false } = {}) {
   const rows = new Map(), objects = new Map();
   let online = true;
   const client = {
@@ -12,7 +12,10 @@ function setup() {
         objects.set(path, new Blob([bytes], { type: options.contentType })); return {};
       },
       download: async path => ({ data: objects.get(path)?.slice(0, undefined, 'application/octet-stream') }),
-      remove: async paths => { for (const path of paths) objects.delete(path); return {}; },
+      remove: async paths => {
+        for (const path of paths) if (!objects.delete(path) && missingIsError) return { error: { statusCode: '404' } };
+        return {};
+      },
     }) },
     from: () => ({
       select: () => ({ eq: (_, user) => ({ order: () => ({ range: async (from, to) => online ? { data: [...rows.values()].filter(r => r.user_id === user).slice(from, to + 1).map(r => ({ ...r })) } : { error: Error('offline') } }) }) }),
@@ -65,9 +68,22 @@ test('broken local cache is repaired and invalid cloud responses are not marked 
   server.objects.set('alice/photo-1', bad);
   await b.sync.retryImages(new Set([photo.id]));
   await b.sync.retry();
-  assert.match(b.detail(), /下载照片失败/);
+  assert.equal(b.status(), '部分照片不可用');
+  assert.match(b.detail(), /未删除本机原件/);
   assert.equal(b.data.get(photo.id).redownload, true);
   assert.equal(b.data.get(photo.id).blob.size, photo.blob.size);
+});
+
+test('an invalid legacy photo does not keep successful syncs in pending state', async () => {
+  const server = setup(), a = server.device(), b = server.device();
+  const bad = { ...photo, id: 'legacy-bad', blob: new Blob(['old broken photo']) };
+  a.data.set(bad.id, bad);
+  await a.sync.add({ ...photo, tripId: 'trip' });
+  await a.sync.retry();
+  assert.equal(a.status(), '部分照片不可用');
+  assert.equal(a.data.get(bad.id).blob, bad.blob);
+  await b.sync.retry();
+  assert.deepEqual((await b.sync.cached()).map(p => p.id), [photo.id]);
 });
 
 test('offline deletion is propagated without reuploading a stale copy', async () => {
@@ -99,4 +115,17 @@ test('deleting a trip waits for trip sync and then cleans remote-only media', as
   committed = true;
   await b.sync.retry();
   assert.equal(server.objects.size, 0);
+});
+
+test('cleanup of a previously removed file is successful and keeps its deletion record', async () => {
+  const server = setup({ missingIsError: true }), a = server.device(), b = server.device();
+  await a.sync.add({ ...photo, tripId: 'trip' });
+  await a.sync.retry();
+  await b.sync.retry();
+  await a.sync.remove(p => p.id === photo.id);
+  await a.sync.retry();
+  await b.sync.retry();
+  assert.equal(b.status(), '照片已同步');
+  assert.deepEqual(await b.sync.cached(), []);
+  assert.equal(server.rows.get('alice/photo-1').deleted, true);
 });

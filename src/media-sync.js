@@ -1,5 +1,7 @@
 import { localMediaOperation, mediaPath } from './media-model.js';
-import { normalizeImage } from './media-image.js';
+import { InvalidImageError, normalizeImage } from './media-image.js';
+
+const missingFile = error => [error?.status, error?.statusCode].some(code => String(code) === '404') || error?.code === 'NoSuchKey';
 
 export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, getOwner, client, cache }) {
   const { readPhotos, removePhoto, writePhoto } = cache;
@@ -37,7 +39,7 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
 
   async function clean(userId, photo) {
     const { error } = await request(files.remove([mediaPath(userId, photo.id)]));
-    if (error) throw error;
+    if (error && !missingFile(error)) throw error;
     await removePhoto(photo.id);
   }
 
@@ -53,6 +55,7 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
     if (!userId) return;
     onStatus('正在同步照片…');
     const failures = new Map();
+    const unavailable = new Set();
     const fail = (stage, error) => {
       const code = String(error?.statusCode || error?.status || error?.code || '');
       const detail = /^(?:\d{3}|[A-Z0-9]{4,12})$/.test(code) ? ` (${code})` : error instanceof Error && /^(图片|手机)/.test(error.message) ? `：${error.message}` : '';
@@ -62,6 +65,7 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
       const cached = await readPhotos();
       const remote = await list(userId);
       const deletingTrips = new Set(cached.filter(p => p.kind === 'delete-trip' && p.owner === userId).map(p => p.tripId));
+      const cleaned = new Set();
       for (const job of cached.filter(p => p.kind === 'delete-trip' && p.owner === userId)) {
         if (!canDeleteTrip(job.tripId)) { fail('等待行程删除同步'); continue; }
         let retryJob = false;
@@ -69,13 +73,14 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
           if (row.trip_id !== job.tripId) continue;
           try {
             await tombstone(userId, { id: row.id, tripId: row.trip_id, name: row.name, kind: row.kind });
+            cleaned.add(row.id);
             row.deleted = true;
           } catch (error) { retryJob = true; fail('清理旅行图片失败', error); }
         }
         if (!retryJob) await removePhoto(job.id);
       }
       for (const item of cached) {
-        if (item.kind === 'delete-trip') continue;
+        if (item.kind === 'delete-trip' || cleaned.has(item.id)) continue;
         const tripId = item.tripId || tripFor(item);
         if (deletingTrips.has(tripId) && !canDeleteTrip(tripId)) continue;
         const action = localMediaOperation(item, remote.get(item.id), userId, () => tripId);
@@ -88,14 +93,17 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
             await tombstone(userId, photo);
           } else {
             photo.blob = await normalizeImage(photo.blob);
-            if (photo.blob.size > 15 * 1024 * 1024) throw new Error('图片超过单张 15 MB 限制');
+            if (photo.blob.size > 15 * 1024 * 1024) throw new InvalidImageError('图片超过单张 15 MB 限制');
             await writePhoto(photo);
             const { error } = await request(files.upload(mediaPath(userId, photo.id), await photo.blob.arrayBuffer(), { upsert: true, contentType: photo.blob.type }));
             if (error) throw error;
             await record(userId, photo);
             await writePhoto({ ...photo, synced: true });
           }
-        } catch (error) { fail(action === 'upload' ? '上传照片失败' : '删除照片失败', error); }
+        } catch (error) {
+          if (action === 'upload' && error instanceof InvalidImageError) unavailable.add(photo.id);
+          else fail(action === 'upload' ? '上传照片失败' : '删除照片失败', error);
+        }
       }
       const latest = await list(userId);
       const local = new Map((await readPhotos()).filter(p => p.owner === userId).map(p => [p.id, p]));
@@ -113,11 +121,15 @@ export function createMediaSync({ onChange, onStatus, tripFor, canDeleteTrip, ge
             blob = await normalizeImage(result.data);
           }
           await writePhoto({ id: row.id, owner: userId, tripId: row.trip_id, pointId: row.point_id, placeId: row.place_id, name: row.name, kind: row.kind, blob, synced: true, cacheVersion: Date.now() });
-        } catch (error) { fail('下载照片失败', error); }
+        } catch (error) {
+          if (error instanceof InvalidImageError || missingFile(error)) unavailable.add(row.id);
+          else fail('下载照片失败', error);
+        }
       }
     } catch (error) { fail('读取照片列表失败', error); }
     await onChange();
-    onStatus(failures.size ? '照片待同步 · 点击重试' : '照片已同步', [...failures.values()].join('；'));
+    const unavailableDetail = unavailable.size ? `${unavailable.size} 张照片格式不支持、内容损坏或云端原图不存在。未删除本机原件；如有原图，请用 JPG 或 PNG 重新添加。` : '';
+    onStatus(failures.size ? '照片待同步 · 点击重试' : unavailable.size ? '部分照片不可用' : '照片已同步', [...failures.values(), unavailableDetail].filter(Boolean).join('；'));
   }
 
   return {
