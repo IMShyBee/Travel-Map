@@ -9,6 +9,7 @@ import { normalizeImage } from './media-image.js';
 import { amapSearchUrl, googleDirectionsUrl, isMobileMapDevice } from './map-links.js';
 import { isCoverImage, prepareCover } from './cover.js';
 import { transportOptions } from './transport.js';
+import { fetchRoadRoute, isNanjingLeg, roadKey, roadNames, selectedRoadRoute, setRoadRoute } from './road-routes.js';
 import { buildOverview, dayColor, photosAtPlace } from './overview.js';
 import { sortedTrips, tripDayDate, validTripDate } from './trip-dates.js';
 import { loadTripState, saveTripState } from './state.js';
@@ -126,6 +127,13 @@ $('#app').innerHTML = `<div class="svg-library" aria-hidden="true"><svg xmlns="h
 
 const map = L.map('map', { zoomControl: false, zoomSnap: 0.5, worldCopyJump: true, attributionControl: false }).setView(currentTrip()?.center || [30, 122], currentTrip() ? 14 : 3);
 const attribution = L.control.attribution({ prefix: false }).addTo(map);
+const roadAttribution = '算路：FOSSGIS · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/fixthemap">纠正地图</a>';
+let roadCreditVisible = false;
+function showRoadCredit(visible) {
+  if (visible === roadCreditVisible) return;
+  roadCreditVisible = visible;
+  if (visible) attribution.addAttribution(roadAttribution); else attribution.removeAttribution(roadAttribution);
+}
 const japan = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', { maxNativeZoom: 18, maxZoom: 19, className: 'japan-tiles', bounds: [[24, 122], [46, 154]], attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">日本国土地理院</a>' });
 const global = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}?blankTile=false', { maxNativeZoom: 17, maxZoom: 19, className: 'world-tiles', attribution: '<a href="https://www.esri.com/en-us/legal/terms/data-attributions">Esri、HERE、Garmin 等</a>' });
 const chinaStreets = L.tileLayer('https://tile.openstreetmap.de/{z}/{x}/{y}.png', { maxNativeZoom: 18, maxZoom: 19, className: 'world-tiles', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · <a href="https://www.openstreetmap.de/">OpenStreetMap DE</a>' });
@@ -271,7 +279,7 @@ function render() {
     <button class="add-stop" data-action="add-anchor">${icon('plus', 16)} 添加酒店或交通地点</button>`;
   $('.world-btn span').textContent = world ? '返回当天路线' : '世界地图';
   $('#map-title').textContent = world ? '世界地图' : overview ? '全程总览' : exploring ? '候选景点地图' : `DAY ${String(dayIndex + 1).padStart(2, '0')} · ${title}`;
-  $('#map-subtitle').textContent = world ? '点击地图标记切换旅行' : overview ? '点标记查看地点照片' : picking === 'visits' ? '连续点击标记，加入当天行程' : exploring ? '点击景点，选择安排在哪一天' : day().routed === false ? '安排当天路线后显示连线' : '示意路线 · 非实时导航';
+  $('#map-subtitle').textContent = world ? '点击地图标记切换旅行' : overview ? '点标记查看地点照片' : picking === 'visits' ? '连续点击标记，加入当天行程' : exploring ? '点击景点，选择安排在哪一天' : legs.some(leg => selectedRoadRoute(day(), leg)) ? '实线：道路路线 · 虚线：示意' : day().routed === false ? '安排当天路线后显示连线' : '示意路线 · 非实时导航';
   $('#legend').hidden = world || overview || exploring || day().routed === false;
   $('#next-card').hidden = world || overview || exploring || (day().routed === false && points.length !== 1);
   $('#next-card').innerHTML = next ? `<div class="next-icon">${icon('navigation', 19)}</div><div class="next-copy"><small>下一站</small><strong>${safe(next.name)}</strong></div><button class="primary" data-action="visit" data-id="${safe(next.id)}">${icon('check', 16)} 标记到访</button>` : end ? `<div class="next-icon">${icon('flag', 19)}</div><div class="next-copy"><small>当天终点</small><strong>${safe(end.name)}</strong></div>` : `<div class="next-icon">${icon(points.length ? 'flag' : 'map-pin', 19)}</div><div class="next-copy"><small>今日行程</small><strong>${points.length ? '没有待出发的点位' : '还没有安排'}</strong></div>`;
@@ -281,20 +289,56 @@ function render() {
 function transportRow(entry) {
   if (!entry) return '';
   const { leg: { from, to }, index } = entry;
-  return `<li class="transport-row"><button type="button" data-action="transport" data-index="${index}" aria-label="${safe(`${from.name}到${to.name}的交通方案`)}">${icon('route', 13)} 交通方案 ${icon('chevron-right', 13)}</button></li>`;
+  const route = selectedRoadRoute(day(), entry.leg);
+  return `<li class="transport-row"><button type="button" data-action="transport" data-index="${index}" aria-label="${safe(`${from.name}到${to.name}的交通方案`)}">${icon('route', 13)} ${route ? `${roadNames[route.mode]} · ${roadSummary(route)}` : '交通方案'} ${icon('chevron-right', 13)}</button></li>`;
 }
 
-function showTransport(index) {
+const roadSummary = route => `约 ${Math.ceil(route.duration / 60)} 分钟 · ${(route.distance / 1000).toFixed(1)} 公里`;
+let roadRequest;
+
+function showTransport(index, message = '') {
   const leg = getLegs(anchoredRoute(day(), anchors()))[index];
   if (!leg) return;
   const { from, to } = leg;
   const { km, inNanjing, options, samePlace } = transportOptions(from, to);
+  const selected = selectedRoadRoute(day(), leg);
   const meta = samePlace ? '两站位置基本相同，无需换乘。' : `直线距离约 ${km.toFixed(1)} 公里 · 以下为预计耗时`;
   showDialog(`<div class="dialog-top"><span class="eyebrow">两站之间</span>${closeButton()}</div><h2 id="dialog-title">交通方案</h2>
     <p class="transport-endpoints">${safe(from.name)} → ${safe(to.name)}</p><p class="muted">${meta}</p>
+    ${isNanjingLeg(leg) ? `<section class="road-options"><h3>沿道路规划 · 南京试点</h3><p class="muted">${selected ? `当前已选：${roadNames[selected.mode]} · ${roadSummary(selected)}` : '选择方式后，只更新这一路段，不改行程顺序。'}</p><div class="backup-actions">${Object.entries(roadNames).map(([mode, name]) => `<button type="button" class="secondary" data-action="road-route" data-index="${index}" data-mode="${mode}" aria-pressed="${selected?.mode === mode}">${name}路线</button>`).join('')}${selected ? `<button type="button" class="secondary" data-action="road-reset" data-index="${index}">恢复示意线</button>` : ''}</div><p id="road-status" role="status" ${message ? '' : 'hidden'}>${safe(message)}</p><p class="muted">只在点击时发送两端坐标到 FOSSGIS。预计耗时不含实时路况。路线数据 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">纠正地图</a></p></section>` : ''}
     <div class="transport-options">${options.map(option => `<section class="transport-option"><h3>${icon(option.kind.includes('metro') ? 'train-front' : option.kind === 'taxi' ? 'navigation' : 'map-pin', 16)} ${option.title}<span>约 ${option.minutes} 分钟</span></h3>
       ${option.steps ? `<ol>${option.steps.map(step => `<li><span>${safe(step.line ? `${step.line}：${step.from} → ${step.to}（${step.stops} 站）` : step.text)}</span><span>约 ${step.minutes} 分钟</span></li>`).join('')}</ol>` : ''}</section>`).join('')}</div>
     ${samePlace ? '' : `<p class="muted">步行和打车按直线距离加绕行系数估算，打车含预计等车时间，未检查道路是否可通行。${inNanjing ? '地铁仅覆盖南京部分线路，含进站、候车和换乘估算，不含实时班次。' : '这个区域暂没有内置公交或地铁线路。'}</p>`}`);
+}
+
+async function applyRoadRoute(index, mode, control) {
+  const current = day();
+  const legs = getLegs(anchoredRoute(current, anchors()));
+  const leg = legs[index];
+  if (!leg || !isNanjingLeg(leg) || roadRequest) return;
+  const controller = new AbortController();
+  roadRequest = controller;
+  const msg = $('#road-status');
+  for (const button of dialog.querySelectorAll('.road-options button')) button.disabled = true;
+  msg.hidden = false;
+  msg.textContent = `正在查询${roadNames[mode]}路线…`;
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const route = await fetchRoadRoute(leg, mode, controller.signal);
+    if (!dialog.open || !control.isConnected || current !== day() || !getLegs(anchoredRoute(current, anchors())).some(item => roadKey(item) === roadKey(leg))) return;
+    const previous = current.roadRoutes;
+    current.roadRoutes = setRoadRoute(current, legs, leg, route);
+    if (!save()) { current.roadRoutes = previous; throw new Error('无法保存路线，请检查本机存储。'); }
+    exploring = overview = false;
+    render();
+    showTransport(index, '已在地图更新这一段路线。');
+  } catch (error) {
+    if (control.isConnected && dialog.open) msg.textContent = controller.signal.aborted ? '算路超时，已保留原路线。' : `${error.message} 已保留原路线。`;
+  } finally {
+    clearTimeout(timeout);
+    if (roadRequest === controller) roadRequest = null;
+    if (control.isConnected) for (const button of dialog.querySelectorAll('.road-options button')) button.disabled = false;
+  }
 }
 
 function endpointRow(key, label, point) {
@@ -328,6 +372,7 @@ function renderTripCollage() {
 
 function renderMap() {
   routeLayer.clearLayers(); markerLayer.clearLayers();
+  showRoadCredit(false);
   if (world || !currentTrip()) {
     for (const [id, trip] of Object.entries(trips)) {
       const marker = L.marker(trip.center, { icon: L.divIcon({ className: 'map-marker', html: `<span class="map-pin ${id === tripId ? 'next' : ''}">${icon('map-pin', 18)}</span><span class="pin-label">${safe(trip.name)}</span>`, iconSize: [36, 36], iconAnchor: [18, 18] }) }).addTo(markerLayer);
@@ -395,10 +440,13 @@ function bindRelocation(marker, id) {
 
 function renderRoute() {
   routeLayer.clearLayers();
-  if (exploring || day().routed === false) return;
+  showRoadCredit(false);
+  if (exploring) return;
   const preview = (p) => relocating?.id === p.id ? { ...p, lat: relocating.coords.lat, lng: relocating.coords.lng } : p;
   const points = anchoredRoute({ ...day(), points: day().points.map(preview) }, anchors().map(preview));
-  drawLegs(getLegs(points));
+  const visible = getLegs(points).filter(leg => day().routed !== false || selectedRoadRoute(day(), leg));
+  showRoadCredit(visible.some(leg => selectedRoadRoute(day(), leg)));
+  drawLegs(visible);
 }
 
 function drawLegs(legs, style) {
@@ -406,6 +454,14 @@ function drawLegs(legs, style) {
     const start = L.latLng(from.lat, from.lng);
     const end = L.latLng(to.lat, to.lng);
     if (start.equals(end)) continue;
+    const road = selectedRoadRoute(day(), { from, to });
+    if (road) {
+      const path = road.coordinates.map(([lng, lat]) => [lat, lng]);
+      const color = road.mode === 'walk' ? '#236b55' : '#365bb0';
+      L.polyline(path, { color: '#fffdf8', weight: 8, interactive: false }).addTo(routeLayer);
+      L.polyline(path, { color, opacity: state === 'done' ? .62 : .95, weight: state === 'next' ? 5 : 4, interactive: false }).addTo(routeLayer);
+      continue;
+    }
     const projected = map.project(start); const target = map.project(end);
     const dx = target.x - projected.x, dy = target.y - projected.y;
     // An offset elbow makes the itinerary links visually distinct from actual roads.
@@ -1025,6 +1081,17 @@ document.addEventListener('click', async (e) => {
     case 'edit': editing = !editing; render(); $('.edit-button').focus(); break;
     case 'point': showPoint(id); break;
     case 'transport': showTransport(Number(index)); break;
+    case 'road-route': await applyRoadRoute(Number(index), control.dataset.mode, control); break;
+    case 'road-reset': {
+      const legs = getLegs(anchoredRoute(day(), anchors()));
+      const leg = legs[Number(index)];
+      if (!leg) break;
+      const previous = day().roadRoutes;
+      day().roadRoutes = setRoadRoute(day(), legs, leg, null);
+      if (!save()) day().roadRoutes = previous;
+      render(); showTransport(Number(index));
+      break;
+    }
     case 'album': showAlbum(); break;
     case 'backup': showBackup(); break;
     case 'export-backup': exportTripBackup(); break;
@@ -1237,7 +1304,7 @@ document.addEventListener('change', async (e) => {
 });
 
 dialog.addEventListener('click', (e) => { if (e.target === dialog) { const r = dialog.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close(); } });
-dialog.addEventListener('close', () => { if (dialog.contains(toast)) $('#app').append(toast); });
+dialog.addEventListener('close', () => { roadRequest?.abort(); if (dialog.contains(toast)) $('#app').append(toast); });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || dialog.open) return;
   if (relocating) finishRelocation(false);

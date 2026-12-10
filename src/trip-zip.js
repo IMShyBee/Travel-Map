@@ -1,6 +1,9 @@
 import { strToU8, Unzip, zipSync } from 'fflate';
 import { readImageBytes, normalizeImage } from './media-image.js';
 import { validTripDate } from './trip-dates.js';
+import { anchoredRoute } from './planner.js';
+import { getLegs } from './trip.js';
+import { parseRoadRoute, roadKey, selectedRoadRoute } from './road-routes.js';
 
 const format = 'trip-starmap-single-trip-v1';
 const maxBytes = 100 * 1024 * 1024;
@@ -35,9 +38,20 @@ export function restoreTripCopy(raw, makeId) {
     const points = array(d?.points, 1000).map(p => point(p));
     const pointIds = new Set(points.map(p => p.id));
     const endpoint = id => anchorIds.has(ids.get(id)) ? ids.get(id) : undefined;
-    return { id: makeId(), date: text(d.date) || `第 ${i + 1} 天`, title: text(d.title) || `第 ${i + 1} 天行程`, points,
+    const copy = { id: makeId(), date: text(d.date) || `第 ${i + 1} 天`, title: text(d.title) || `第 ${i + 1} 天行程`, points,
       startId: endpoint(d.startId), endId: endpoint(d.endId), routed: d.routed !== false,
       schedule: (Array.isArray(d.schedule) ? d.schedule : []).flatMap(v => v && pointIds.has(ids.get(v.id)) && Number.isInteger(v.start) && Number.isInteger(v.end) && v.start >= 0 && v.end <= 1440 && v.start < v.end ? [{ id: ids.get(v.id), start: v.start, end: v.end }] : []) };
+    if (d.roadRoutes) {
+      const original = getLegs(anchoredRoute(d, raw.anchors));
+      const restored = getLegs(anchoredRoute(copy, anchors));
+      copy.roadRoutes = Object.fromEntries(restored.flatMap((leg, index) => {
+        const route = original[index] && original.length === restored.length && selectedRoadRoute(d, original[index]);
+        if (!route) return [];
+        try { return [[roadKey(leg), parseRoadRoute({ code: 'Ok', routes: [{ ...route, geometry: { type: 'LineString', coordinates: route.coordinates } }] }, leg, route.mode)]]; }
+        catch { return []; }
+      }));
+    }
+    return copy;
   });
   return { ids, used, trip: { custom: true, name: text(raw.name, 40), location: text(raw.location, 60), center: raw.center.slice(0, 2), startDate: validTripDate(raw.startDate), duration: `${days.length} 天`, coverTitle: text(raw.coverTitle, 40) || text(raw.name, 40), coverLabel: text(raw.coverLabel, 60), preset: text(raw.preset, 20), anchors, candidates, days } };
 }
