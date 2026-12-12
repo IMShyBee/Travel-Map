@@ -3,7 +3,7 @@ import { readImageBytes, normalizeImage } from './media-image.js';
 import { validTripDate } from './trip-dates.js';
 import { anchoredRoute } from './planner.js';
 import { getLegs } from './trip.js';
-import { parseRoadRoute, roadKey, selectedRoadRoute } from './road-routes.js';
+import { parseRoadRoute, roadKey, selectedRoadRoute, transitMinutes } from './road-routes.js';
 
 const format = 'trip-starmap-single-trip-v1';
 const maxBytes = 100 * 1024 * 1024;
@@ -45,7 +45,10 @@ export function restoreTripCopy(raw, makeId) {
       const original = getLegs(anchoredRoute(d, raw.anchors));
       const restored = getLegs(anchoredRoute(copy, anchors));
       copy.roadRoutes = Object.fromEntries(restored.flatMap((leg, index) => {
-        const route = original[index] && original.length === restored.length && selectedRoadRoute(d, original[index]);
+        if (!original[index] || original.length !== restored.length) return [];
+        const minutes = transitMinutes(d, original[index]);
+        if (minutes) return [[roadKey(leg), { mode: 'transit', minutes }]];
+        const route = selectedRoadRoute(d, original[index]);
         if (!route) return [];
         try { return [[roadKey(leg), parseRoadRoute({ code: 'Ok', routes: [{ ...route, geometry: { type: 'LineString', coordinates: route.coordinates } }] }, leg, route.mode)]]; }
         catch { return []; }

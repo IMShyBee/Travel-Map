@@ -9,7 +9,8 @@ import { normalizeImage } from './media-image.js';
 import { amapSearchUrl, googleDirectionsUrl, isMobileMapDevice } from './map-links.js';
 import { isCoverImage, prepareCover } from './cover.js';
 import { transportOptions } from './transport.js';
-import { fetchRoadRoute, supportsRoadRoute, roadKey, roadNames, selectedRoadRoute, setRoadRoute } from './road-routes.js';
+import { fetchRoadRoute, supportsRoadRoute, roadKey, roadNames, selectedRoadRoute, setRoadRoute, transitMinutes } from './road-routes.js';
+import { transitRequest, queryPlans, transitResults } from './transit.js';
 import { buildOverview, dayColor, photosAtPlace } from './overview.js';
 import { sortedTrips, tripDayDate, validTripDate } from './trip-dates.js';
 import { loadTripState, saveTripState } from './state.js';
@@ -288,7 +289,7 @@ function render() {
   const legByArrival = new Map(legs.map((leg, index) => [leg.to.id, { leg, index }]));
   const total = travelTotals(day(), legs);
   $('#day-content').innerHTML = `<div class="day-title"><div><span class="eyebrow">DAILY ITINERARY</span><h2>${safe(title)}</h2></div><button class="edit-button ${editing ? 'editing' : ''}" data-action="edit" aria-pressed="${editing}">${icon(editing ? 'check' : 'pencil', 14)} ${editing ? '完成编辑' : '编辑'}</button></div>
-    ${legs.length ? `<div class="travel-totals">${icon('route', 17)} <strong>约 ${total.km.toFixed(1)} 公里 · ${total.minutes} 分钟</strong><small>${total.estimated ? `${total.estimated} 段按直线估算` : '全程按路网估算'}</small></div>` : ''}
+    ${legs.length ? `<div class="travel-totals">${icon('route', 17)} <strong>约 ${total.km.toFixed(1)} 公里 · ${total.minutes} 分钟</strong><small>${total.estimated ? `${total.estimated} 段距离按直线估算` : '全程按路网估算'}</small></div>` : ''}
     <div class="progress"><div><span>行程进度</span><strong>${visited} / ${points.length}${skipped ? ` · 已跳过 ${skipped}` : ''}</strong></div><div class="progress-track" aria-hidden="true"><span style="width:${points.length ? visited / points.length * 100 : 0}%"></span></div></div>
     <ol class="stops">${endpointRow('start', '起点', start)}${points.map((p, i) => `${transportRow(legByArrival.get(p.id))}<li class="stop ${p.status} ${p.id === next?.id ? 'current' : ''}"><button class="stop-open" data-action="point" data-id="${safe(p.id)}"><span class="stop-index">${p.status === 'visited' ? icon('check', 14) : p.status === 'skipped' ? icon('minus', 13) : anchorTypes[p.kind] ? icon(anchorTypes[p.kind][1], 14) : i + 1}</span><span class="stop-copy"><strong>${safe(p.name)}</strong><small>${icon('clock-3', 12)} ${safe(pointTime(p))} <b>·</b> ${safe(visitCategory(p))}</small></span>${p.id === next?.id ? '<span class="stop-status">下一站</span>' : ''}${editing ? '' : icon('chevron-right', 15)}</button>
     ${editing ? `<div class="move-controls"><button data-action="move" data-id="${safe(p.id)}" data-offset="-1" ${i === 0 ? 'disabled' : ''} aria-label="上移 ${safe(p.name)}">${icon('chevron-up', 15)}</button><button data-action="move" data-id="${safe(p.id)}" data-offset="1" ${i === points.length - 1 ? 'disabled' : ''} aria-label="下移 ${safe(p.name)}">${icon('chevron-down', 15)}</button></div>` : ''}</li>`).join('') || '<li class="empty">今天还没有中途站。</li>'}${end ? transportRow(legByArrival.get(`${end.id}:end`)) : ''}${endpointRow('end', '终点', end)}</ol>
@@ -300,6 +301,9 @@ function render() {
   $('.world-btn .icon use').setAttribute('href', world ? '#lucide-route' : '#lucide-globe');
   $('#map-title').textContent = world ? '世界地图' : overview ? '全程总览' : exploring ? '候选景点地图' : `DAY ${String(dayIndex + 1).padStart(2, '0')} · ${title}`;
   $('#map-subtitle').textContent = world ? '点击地图标记切换旅行' : overview ? '点标记查看地点照片' : picking === 'visits' ? '连续点击标记，加入当天行程' : exploring ? '点击景点，选择安排在哪一天' : legs.some(leg => selectedRoadRoute(day(), leg)) ? '实线：道路路线 · 虚线：示意' : day().routed === false ? '安排当天路线后显示连线' : '示意路线 · 非实时导航';
+  if (!world && !overview && !exploring && !picking && legs.some(leg => transitMinutes(day(), leg))) {
+    $('#map-subtitle').textContent = '公共交通为蓝色虚线示意 · 详情见交通方案';
+  }
   $('#legend').hidden = world || overview || exploring || day().routed === false;
   $('#next-card').hidden = world || overview || exploring || (day().routed === false && points.length !== 1);
   $('#next-card').innerHTML = next ? `<div class="next-icon">${icon('navigation', 19)}</div><div class="next-copy"><small>下一站</small><strong>${safe(next.name)}</strong></div><button class="primary" data-action="visit" data-id="${safe(next.id)}">${icon('check', 16)} 标记到访</button>` : end ? `<div class="next-icon">${icon('flag', 19)}</div><div class="next-copy"><small>当天终点</small><strong>${safe(end.name)}</strong></div>` : `<div class="next-icon">${icon(points.length ? 'flag' : 'map-pin', 19)}</div><div class="next-copy"><small>今日行程</small><strong>${points.length ? '没有待出发的点位' : '还没有安排'}</strong></div>`;
@@ -310,7 +314,8 @@ function transportRow(entry) {
   if (!entry) return '';
   const { leg: { from, to }, index } = entry;
   const route = selectedRoadRoute(day(), entry.leg);
-  const text = route ? `${roadNames[route.mode]} · ${roadSummary(route)}` : `交通方案 · 估算 ${legEstimate(day(), entry.leg).minutes} 分钟`;
+  const transit = transitMinutes(day(), entry.leg);
+  const text = transit ? `公共交通 · 预留 ${transit} 分钟` : route ? `${roadNames[route.mode]} · ${roadSummary(route)}` : `交通方案 · 估算 ${legEstimate(day(), entry.leg).minutes} 分钟`;
   return `<li class="transport-row"><button type="button" data-action="transport" data-index="${index}" aria-label="${safe(`${from.name}到${to.name}的交通方案，${text}`)}">${icon('route', 13)} ${text} ${icon('chevron-right', 13)}</button></li>`;
 }
 
@@ -321,21 +326,53 @@ function showTransport(index, message = '') {
   const leg = getLegs(anchoredRoute(day(), anchors()))[index];
   if (!leg) return;
   const { from, to } = leg;
-  const { km, inNanjing, options, samePlace } = transportOptions(from, to);
+  const { km, options, samePlace } = transportOptions(from, to);
   const selected = selectedRoadRoute(day(), leg);
+  const transit = transitMinutes(day(), leg);
+  const {reason,body} = transitRequest(leg, day(), currentTrip().startDate, dayIndex, selected);
+  const departure = body && [body.date, body.time].filter(Boolean).join(' ');
   const meta = samePlace ? '两站位置基本相同，无需换乘。' : `直线距离约 ${km.toFixed(1)} 公里 · 以下为预计耗时`;
   showDialog(`<div class="dialog-top"><span class="eyebrow">两站之间</span>${closeButton()}</div><h2 id="dialog-title">交通方案</h2>
     <p class="transport-endpoints">${safe(from.name)} → ${safe(to.name)}</p><p class="muted">${meta}</p>
-    ${supportsRoadRoute(leg) ? `<section class="road-options"><h3>道路路线</h3>
-      <p class="muted">${selected ? `当前已选：${roadNames[selected.mode]} · ${roadSummary(selected)}` : `当前按直线估算 ${legEstimate(day(), leg).minutes} 分钟。`}</p>
-      <div class="backup-actions">${Object.entries(roadNames).map(([mode, name]) => `<button type="button" class="secondary" data-action="road-route" data-index="${index}" data-mode="${mode}" aria-pressed="${selected?.mode === mode}">${name}路线</button>`).join('')}${selected ? `<button type="button" class="secondary" data-action="road-reset" data-index="${index}">恢复示意线</button>` : ''}</div>
+    ${supportsRoadRoute(leg) ? `<section class="road-options"><h3>选择出行方式</h3>
+      <p class="muted">${transit ? `公共交通 · 预留 ${transit} 分钟，地图虚线为示意。` : selected ? `当前已选：${roadNames[selected.mode]} · ${roadSummary(selected)}` : `当前按直线估算 ${legEstimate(day(), leg).minutes} 分钟。`}</p>
+      <div class="backup-actions">${Object.entries(roadNames).map(([mode, name]) => `<button type="button" class="secondary" data-action="road-route" data-index="${index}" data-mode="${mode}" aria-pressed="${selected?.mode === mode}">${name}路线</button>`).join('')}
+        <button class="secondary" data-action="transit" data-index="${index}" ${reason ? 'disabled' : ''} aria-pressed="${!!transit}">公共交通</button>
+      </div>
+      <div id="transit-results" aria-live="polite">${reason || `高德公交、地铁 · ${safe(departure || '当前时间')} 出发`}</div>
+      ${selected || transit ? `<button type="button" class="secondary" data-action="road-reset" data-index="${index}">恢复示意线</button>` : ''}
       <p id="road-status" role="status" ${message ? '' : 'hidden'}>${safe(message)}</p>
       <p class="muted">选择后按原顺序更新时间。自动排程时这两站会保持相邻，恢复示意线可解除限制。</p>
-      <p class="muted">点击查询会将两端坐标发送至 FOSSGIS。耗时不含实时路况。© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">纠正地图</a></p></section>` : ''}
+      <p class="muted">公共交通查询将两端坐标及出发日期、时间经 Supabase 发送给高德。步行、驾车查询将坐标发送至 FOSSGIS。© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">纠正地图</a></p></section>` : '<p>无公共出行 · 两站位置相同</p>'}
     <h3 class="compare-heading">其他出行估算 · 仅供比较</h3>
-    <div class="transport-options">${options.map(option => `<section class="transport-option"><h3>${icon(option.kind.includes('metro') ? 'train-front' : option.kind === 'taxi' ? 'navigation' : 'map-pin', 16)} ${option.title}<span>约 ${option.minutes} 分钟</span></h3>
-      ${option.steps ? `<ol>${option.steps.map(step => `<li><span>${safe(step.line ? `${step.line}：${step.from} → ${step.to}（${step.stops} 站）` : step.text)}</span><span>约 ${step.minutes} 分钟</span></li>`).join('')}</ol>` : ''}</section>`).join('')}</div>
-    ${samePlace ? '' : `<p class="muted">步行和打车按直线距离加绕行系数估算，打车含预计等车时间，未检查道路是否可通行。${inNanjing ? '地铁仅覆盖南京部分线路，含进站、候车和换乘估算，不含实时班次。' : '这个区域暂没有内置公交或地铁线路。'}</p>`}`);
+    <div class="transport-options">${options.filter(o => o.kind === 'walk' || o.kind === 'taxi').map(option => `<section class="transport-option"><h3>${icon(option.kind === 'taxi' ? 'navigation' : 'map-pin', 16)} ${option.title}<span>约 ${option.minutes} 分钟</span></h3></section>`).join('')}</div>
+    ${samePlace ? '' : '<p class="muted">步行和打车按直线距离加绕行系数估算，打车含预计等车时间。</p>'}`);
+}
+
+async function showTransit(index, control) {
+  const current = day();
+  const leg = getLegs(anchoredRoute(current, anchors()))[index];
+  if (!leg || roadRequest) return;
+  const {body} = transitRequest(leg, current, currentTrip().startDate, dayIndex, selectedRoadRoute(current, leg));
+  if (!body) return;
+  const panel = $('#transit-results');
+  const controller = new AbortController();
+  roadRequest = controller;
+  const timeout = setTimeout(() => controller.abort(), 18000);
+  const buttons = [...dialog.querySelectorAll('.road-options button:not(:disabled)')];
+  buttons.forEach(b => b.disabled = true);
+  panel.textContent = '正在向高德查询公交和地铁…';
+  try {
+    const data = await queryPlans(supabase, body, controller.signal);
+    if (!control.isConnected || !dialog.open || current !== day() || controller.signal.aborted) return;
+    panel.innerHTML = transitResults(data, body, index, safe);
+  } catch (error) {
+    panel.textContent = controller.signal.aborted ? '查询超时，请重试。' : error.message;
+  } finally {
+    clearTimeout(timeout);
+    if (roadRequest === controller) roadRequest = null;
+    buttons.forEach(b => b.disabled = false);
+  }
 }
 
 function updateTransport(index, route) {
@@ -368,7 +405,8 @@ async function applyRoadRoute(index, mode, control) {
   const controller = new AbortController();
   roadRequest = controller;
   const msg = $('#road-status');
-  for (const button of dialog.querySelectorAll('.road-options button')) button.disabled = true;
+  const buttons = [...dialog.querySelectorAll('.road-options button:not(:disabled)')];
+  for (const button of buttons) button.disabled = true;
   msg.hidden = false;
   msg.textContent = `正在查询${roadNames[mode]}路线…`;
   const timeout = setTimeout(() => controller.abort(), 12000);
@@ -381,7 +419,7 @@ async function applyRoadRoute(index, mode, control) {
   } finally {
     clearTimeout(timeout);
     if (roadRequest === controller) roadRequest = null;
-    if (control.isConnected) for (const button of dialog.querySelectorAll('.road-options button')) button.disabled = false;
+    if (control.isConnected) for (const button of buttons) button.disabled = false;
   }
 }
 
@@ -490,7 +528,7 @@ function renderRoute() {
   if (exploring) return;
   const preview = (p) => relocating?.id === p.id ? { ...p, lat: relocating.coords.lat, lng: relocating.coords.lng } : p;
   const points = anchoredRoute({ ...day(), points: day().points.map(preview) }, anchors().map(preview));
-  const visible = getLegs(points).filter(leg => day().routed !== false || selectedRoadRoute(day(), leg));
+  const visible = getLegs(points).filter(leg => day().routed !== false || selectedRoadRoute(day(), leg) || transitMinutes(day(), leg));
   showRoadCredit(visible.some(leg => selectedRoadRoute(day(), leg)));
   drawLegs(visible);
 }
@@ -513,7 +551,7 @@ function drawLegs(legs, style) {
     // An offset elbow makes the itinerary links visually distinct from actual roads.
     const bend = map.unproject(L.point(projected.x + dx * .72, projected.y + dy * .28));
     const segments = [start, bend, end];
-    const color = style?.color || { done: '#739888', next: '#aa6e50', planned: '#658f80' }[state];
+    const color = style?.color || (transitMinutes(day(), {from, to}) ? '#4269a0' : { done: '#739888', next: '#aa6e50', planned: '#658f80' }[state]);
     const opacity = style?.muted ? .22 : state === 'done' && !style ? .74 : .98;
     L.polyline(segments, { color: '#fffdf8', opacity: style?.muted ? .2 : .9, weight: 7, interactive: false }).addTo(routeLayer);
     L.polyline(segments, { color, opacity, weight: state === 'next' && !style ? 4 : 3, dashArray: style?.dash || '6 6', interactive: false }).addTo(routeLayer);
@@ -1225,6 +1263,7 @@ document.addEventListener('click', async (e) => {
     case 'point': showPoint(id); break;
     case 'transport': showTransport(Number(index)); break;
     case 'road-route': await applyRoadRoute(Number(index), control.dataset.mode, control); break;
+    case 'transit': await showTransit(Number(index), control); break;
     case 'road-reset': updateTransport(Number(index), null); break;
     case 'album': showAlbum(); break;
     case 'backup': showBackup(); break;
@@ -1322,7 +1361,9 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('submit', (e) => {
   const form = e.target;
   e.preventDefault();
-  if (form.id === 'new-trip-form') {
+  if (form.matches('.transit-confirm')) {
+    if (!roadRequest) updateTransport(Number(form.dataset.index), { mode:'transit', minutes:form.querySelector('input').valueAsNumber });
+  } else if (form.id === 'new-trip-form') {
     submitTrip(form);
   } else if (form.id === 'edit-trip-form') {
     updateTripPresentation(form);
@@ -1438,7 +1479,7 @@ document.addEventListener('change', async (e) => {
 });
 
 dialog.addEventListener('click', (e) => { if (e.target === dialog) { const r = dialog.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close(); } });
-dialog.addEventListener('close', () => { roadRequest?.abort(); if (dialog.contains(toast)) $('#app').append(toast); });
+dialog.addEventListener('close', () => { roadRequest?.abort(); $('#transit-results')?.replaceChildren(); if (dialog.contains(toast)) $('#app').append(toast); });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || dialog.open || $('#viewer').open) return;
   if (relocating) finishRelocation(false);

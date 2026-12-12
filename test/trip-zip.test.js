@@ -16,11 +16,15 @@ test('ZIP restoration keeps selected routes under the new point IDs', async () =
   original.days[0].points[0].lng = 118.01;
   const [leg] = getLegs(anchoredRoute(original.days[0], original.anchors));
   const route = { mode: 'walk', distance: 1000, duration: 600, coordinates: [[118, 32], [118.01, 32]] };
-  original.days[0].roadRoutes = { [roadKey(leg)]: route };
+  const back = getLegs(anchoredRoute(original.days[0], original.anchors))[1];
+  const transit = { mode:'transit', minutes:25 };
+  original.days[0].roadRoutes = { [roadKey(leg)]: route, [roadKey(back)]: transit };
   const { trip: restored } = await unpackTripZip(new Blob([await packTripZip(original, [])]), nextId());
   const [newLeg] = getLegs(anchoredRoute(restored.days[0], restored.anchors));
   assert.notEqual(roadKey(leg), roadKey(newLeg));
   assert.deepEqual(selectedRoadRoute(restored.days[0], newLeg), route);
+  const restoredBack = getLegs(anchoredRoute(restored.days[0], restored.anchors))[1];
+  assert.deepEqual(restored.days[0].roadRoutes[roadKey(restoredBack)],transit);
 });
 
 test('complete trip ZIP restores new IDs, schedule, notes and original images', async () => {

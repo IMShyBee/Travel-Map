@@ -49,6 +49,11 @@ export function fetchRoadRoute(leg, mode, signal) {
   return task;
 }
 
+export function transitMinutes(day, leg) {
+  const choice = day?.roadRoutes?.[roadKey(leg)];
+  return choice?.mode === 'transit' && Number.isInteger(choice.minutes) && choice.minutes > 0 && choice.minutes <= 1440 ? choice.minutes : 0;
+}
+
 export function selectedRoadRoute(day, leg) {
   const route = day?.roadRoutes?.[roadKey(leg)];
   return route && Object.hasOwn(roadNames, route.mode) && Array.isArray(route.coordinates) && route.coordinates.length > 1 && Number.isFinite(route.distance) && route.distance > 0 && Number.isFinite(route.duration) && route.duration > 0 ? route : undefined;

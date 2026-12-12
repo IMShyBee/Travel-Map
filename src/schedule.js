@@ -1,4 +1,4 @@
-import { selectedRoadRoute } from './road-routes.js';
+import { selectedRoadRoute, transitMinutes } from './road-routes.js';
 
 export const defaultStay = 45;
 const hours = Array.from({ length: 24 }, (_, i) => i);
@@ -36,6 +36,8 @@ export function legEstimate(day, { from, to }) {
   const road = from && to && selectedRoadRoute(day, { from, to });
   if (road) return { km: road.distance / 1000, minutes: Math.ceil(road.duration / 60), mode: road.mode };
   const km = distance(from, to);
+  const minutes = from && to && transitMinutes(day, { from, to });
+  if (minutes) return { km, minutes, mode: 'transit' };
   return { km, minutes: Math.ceil(km * 4) };
 }
 
@@ -45,7 +47,7 @@ export function travelTotals(day, legs) {
     const { km, minutes, mode } = legEstimate(day, leg);
     total.km += km;
     total.minutes += minutes;
-    if (!mode) total.estimated++;
+    if (!mode || mode === 'transit') total.estimated++;
   }
   return total;
 }
