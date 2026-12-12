@@ -96,14 +96,16 @@ $('#app').innerHTML = `<div class="svg-library" aria-hidden="true"><svg xmlns="h
     <span class="local-badge storage-notice">${icon('hard-drive', 14)} <span id="sync-status-text" role="status">正在检查云端…</span><button class="secondary" id="media-status" data-action="retry-media">同步照片</button></span>
   </div></header>
   <main class="workspace">
-    <div class="page-kicker"><span></span> 我的旅行 <b>/</b> <div id="trip-location"></div></div>
-    <section class="page-heading"><div><h1><b id="trip-name"></b><span>.</span></h1><p id="trip-summary"></p></div>
+    <section class="page-heading trip-cover"><div>
+      <div class="page-kicker" id="cover-label"></div>
+      <h1 id="trip-name"></h1>
+      <div class="trip-meta">${icon('map-pin', 16)} <span id="trip-location"></span><span id="trip-dates">${icon('calendar-days', 16)} <span id="cover-duration"></span></span></div>
+      <p id="trip-summary"></p></div>
       <div class="trip-tools"><button class="secondary edit-trip-btn" data-action="edit-trip">${icon('pencil', 15)} 编辑计划</button><button class="secondary world-btn" data-action="world">${icon('globe', 17)} <span>世界地图</span></button><button class="secondary delete-trip-btn" data-action="delete-trip">删除计划</button><button class="primary" data-action="new-trip">${icon('plus', 16)} 新建旅行</button></div>
     </section>
     <div class="boards">
       <aside class="plan" aria-label="旅行行程">
         <div id="planner-tabs" class="planner-modes" aria-label="旅行视图"></div>
-        <div class="trip-cover"><div class="cover-tag">${icon('map-pin', 13)} <span id="cover-location"></span></div><div class="cover-copy"><div id="cover-label"></div><strong id="cover-title"></strong><span>${icon('calendar-days', 14)} <b id="cover-duration"></b></span></div></div>
         <div id="planner-controls" hidden></div>
         <div id="trip-collage" hidden></div>
         <div class="day-tabs" id="day-tabs" aria-label="选择行程日期"></div>
@@ -226,8 +228,16 @@ function renderSyncStatus(view = getSyncView()) {
   text.closest('.local-badge').dataset.sync = view.status;
 }
 
+function renderCover(trip) {
+  const image = coverURLs.get(trip?.coverMediaId) || (isCoverImage(trip?.coverImage) ? trip.coverImage : '');
+  $('.trip-cover').style.setProperty('--cover-image', image ? `url("${image}")` : '');
+}
+
 function render() {
   const trip = currentTrip();
+  renderCover(trip);
+  $('#trip-dates').hidden = !trip;
+  $('#cover-label').textContent = trip ? trip.coverLabel || '' : 'TRIP STARMAP';
   $('.world-trip-picker').hidden = !world || !trip;
   $('#trip-summary').hidden = !!trip;
   $('[data-action="edit-trip"]').hidden = !trip;
@@ -246,21 +256,15 @@ function render() {
     renderMap();
     return;
   }
-  for (const [id, value] of Object.entries({ 'trip-name': trip.name, 'trip-location': trip.location, 'cover-location': trip.location, 'cover-label': trip.coverLabel, 'cover-title': trip.coverTitle, 'cover-duration': trip.duration })) $(`#${id}`).textContent = value;
-  $('#cover-label').hidden = !trip.coverLabel;
-  const cover = $('.trip-cover');
+  $('#trip-name').textContent = overview && !world && trip.coverTitle ? trip.coverTitle : trip.name;
+  $('#trip-location').textContent = trip.location;
   const range = dateRange(trip, days.length);
-  if (range) $('#cover-duration').textContent = `${range} · ${days.length} 天`;
-  cover.hidden = !overview || world;
-  const coverURL = coverURLs.get(trip.coverMediaId) || (isCoverImage(trip.coverImage) ? trip.coverImage : '');
-  cover.style.backgroundImage = coverURL ? `linear-gradient(90deg,#142822d9,#182b2340),url("${coverURL}")` : '';
-  cover.classList.toggle('custom-cover', !!coverURL);
+  $('#cover-duration').textContent = range ? `${range} · ${days.length} 天` : trip.duration || `${days.length} 天`;
   if (world) $('#trip-select').innerHTML = '<option value="" selected disabled>选择旅行计划</option>' + sortedTrips(trips).map(([id, t]) => `<option value="${safe(id)}">${safe(t.name)}</option>`).join('');
   renderPlanner();
   $('#day-tabs').hidden = overview;
   $('#day-content').hidden = overview;
   renderOverviewPhotos();
-  $('.trip-cover').classList.toggle('nanchang-cover', tripId === 'nanchang');
   const { points, title } = day();
   const visited = points.filter((p) => p.status === 'visited').length;
   const skipped = points.filter((p) => p.status === 'skipped').length;
@@ -1359,10 +1363,7 @@ async function loadMedia() {
   }
   for (const p of covers) if (!coverURLs.has(p.id)) coverURLs.set(p.id, URL.createObjectURL(p.blob));
   const trip = currentTrip();
-  if (trip?.coverMediaId && coverURLs.has(trip.coverMediaId)) {
-    $('.trip-cover').style.backgroundImage = `linear-gradient(90deg,#142822d9,#182b2340),url("${coverURLs.get(trip.coverMediaId)}")`;
-    $('.trip-cover').classList.add('custom-cover');
-  }
+  renderCover(trip);
   refreshPhotos();
 }
 

@@ -1,5 +1,6 @@
 import mapPinned from 'lucide/icons/map-pinned.svg?raw';
 import './style.css';
+import './monet.css';
 import { authConfigured, getSession, signIn } from './auth.js';
 import { loginErrorMessage } from './auth-errors.js';
 import { loadTripState } from './state.js';
@@ -28,7 +29,7 @@ function renderLogin() {
   app.innerHTML = `<main class="auth-page"><section class="auth-panel" aria-labelledby="login-title">
     <div class="auth-brand">${brand}</div>
     <span class="eyebrow">PRIVATE TRAVEL SPACE</span>
-    <h1 id="login-title">登录旅行星图</h1>
+    <h1 id="login-title">登录旅游星图</h1>
     <p class="auth-intro">使用你的旅行账号，在电脑和手机之间继续同一份计划。</p>
     <form id="login-form" class="auth-form">
       <label>邮箱<input name="email" type="email" autocomplete="username" required autofocus></label>

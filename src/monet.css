@@ -1,0 +1,102 @@
+:root {
+  --green:#406952; --deep:#243f36; --muted:#607267; --line:#dedfd2; --white:#fffcf5;
+  --serif:'Songti SC',STSong,SimSun,serif;
+  --lake:url('./lake.webp');
+  --gutter:clamp(14px,3.6vw,72px);
+  background:#f9f6ed; color:#304c44;
+}
+.auth-page {background:linear-gradient(105deg,#fff9e9c9,#fff9e91a),var(--lake) center/cover}
+.auth-panel,.auth-loading {background:#fffcf5f5;border-radius:20px;padding:clamp(22px,4vw,38px);box-shadow:0 18px 65px #24393030}
+.auth-form input:not([type=file]) {padding:11px;background:#fffefa}
+.auth-submit {min-height:44px}
+.topbar {background:var(--white);border-color:var(--line)}
+.topbar .top-inner {padding-inline:var(--gutter);gap:12px}
+.brand,.auth-brand {font:700 21px var(--serif);letter-spacing:.12em}
+.brand small,.auth-brand small {font:10px Georgia,serif;letter-spacing:.2em}
+.brand-mark {border-radius:50% 46% 52% 45%}
+.top-nav {align-self:stretch;gap:clamp(6px,1.7vw,28px)}
+.top-nav button {height:100%;font-size:14px;padding-inline:6px;border-radius:0;font-weight:500}
+.top-nav .nav-current {background:transparent;box-shadow:inset 0 -3px var(--green);font-weight:700}
+.workspace {padding:0 0 clamp(12px,2.3vh,24px)}
+.page-heading.trip-cover {
+  background:linear-gradient(90deg,#fff9e9f2,#fff9e9c4 25%,transparent 65%),var(--cover-image,var(--lake)) center 52%/cover;
+  color:var(--deep);border-radius:0;margin:0 0 clamp(12px,2.3vh,24px);
+  padding:18px var(--gutter) 18px 5%;height:auto;min-height:clamp(148px,23dvh,305px);
+  align-items:center;flex-shrink:0;
+}
+.page-heading h1 {font:700 clamp(34px,3.7vw,64px)/1.2 var(--serif);letter-spacing:.1em;margin:8px 0 12px;text-wrap:balance}
+.page-kicker {font:13px Georgia,var(--serif);letter-spacing:.26em;color:var(--green);overflow-wrap:anywhere}
+.trip-meta,#trip-dates {display:flex;gap:7px;align-items:center;font-size:14px;flex-wrap:wrap;overflow-wrap:anywhere}
+#trip-dates {border-left:1px solid #576a5680;padding-left:14px;margin-left:7px}
+.page-heading .trip-tools {align-self:flex-end;gap:6px;flex-shrink:0}
+.trip-tools button {min-height:37px;box-shadow:0 2px 8px #293e321f;padding:8px 10px}
+.trip-tools .secondary {background:#fffcf5f2;border-color:transparent}
+.trip-tools .secondary:hover {background:#fff}
+.workspace>.boards {margin-inline:var(--gutter);gap:clamp(14px,1.7vw,26px)}
+.boards:not(.no-trip) {grid-template-columns:clamp(320px,32vw,475px) minmax(0,1fr)}
+.plan,.map-card {border-color:var(--line);box-shadow:0 4px 18px #46422c09;scrollbar-width:thin;scrollbar-color:#c7d1c2 transparent}
+.boards #planner-tabs {padding:0 4%;border-bottom:1px solid var(--line)}
+#planner-tabs>button {position:relative;background:none;border:0;border-radius:0;padding-block:16px;color:var(--muted);font-size:14px;font-weight:500}
+#planner-tabs>button:is(:hover,[aria-pressed=true]) {color:var(--green);font-weight:700}
+#planner-tabs>button[aria-pressed=true]::after {content:'';position:absolute;bottom:0;left:20%;width:60%;height:4px;background:#71917a;transform:rotate(-2deg);border-radius:80% 5%}
+.day-tabs,.day-content,#trip-collage {padding-inline:5%}
+.day-tab {background:#f3f1e7;padding-block:8px}
+.day-tab strong {font:600 13px Georgia,serif}
+.day-tab span,.stop-copy small {font-size:12px}
+.day-tab.active {background:#477461}
+.day-title h2,dialog h2,.stop-copy strong,.collage-heading h3 {font-family:var(--serif);letter-spacing:.05em}
+.day-title h2 {font-size:21px;overflow-wrap:anywhere}
+.stop-copy strong {font-size:17px}
+.stop-open {gap:12px;min-height:54px}
+.stop-index,.map-marker:not(.anchor-marker) .map-pin {border-radius:51% 46% 54% 45%;font:italic bold 17px Georgia,serif}
+.stop-index {height:30px;width:30px;background:#527c68;color:white}
+.current .stop-index {background:#b7704d;color:white}
+.current .stop-copy strong {color:#934c30}
+.transport-row {margin-left:22px;padding-left:19px}
+.transport-row button {background:none;font-size:12px;color:#586f60}
+.map-card #map {background:#ece8d6}
+.map-card .leaflet-tile-pane {filter:sepia(.18) saturate(.86)}
+.map-card .pin-label {background:#fffcf5f5;color:var(--deep);border-radius:7px}
+.map-card .pin-label.next {background:var(--green);color:white}
+.map-tag,.map-buttons>div,.map-legend,.next-card {background:#fffcf5f5;border-color:var(--line)}
+.map-tag {max-width:calc(100% - 72px);overflow-wrap:anywhere}
+.map-buttons .icon-btn {width:36px;height:36px}
+@media(min-width:741px){
+  .workspace>.boards {min-height:365px}
+  .page-heading>div:first-child {max-width:49%;text-shadow:0 1px 5px #fffcf5}
+}
+@media(max-width:1050px){
+  .top-nav {gap:4px}
+  .top-nav button {font-size:12px}
+  .top-nav :is(.nav-backup,.nav-signout) span {display:none}
+  .page-heading .trip-tools {max-width:48%;flex-shrink:1}
+  .map-legend {bottom:84px}
+}
+@media(max-width:740px){
+  #app {height:auto;min-height:100dvh}
+  .topbar .top-inner {gap:3px;padding-top:5px}
+  .brand {font-size:16px;gap:5px}
+  .brand small,.top-nav button:not(.nav-backup,.nav-signout) .icon {display:none}
+  .top-nav button {min-height:40px;padding-inline:5px}
+  .top-nav .icon {width:17px;height:17px}
+  .top-inner .storage-notice {margin-bottom:5px}
+  .page-heading.trip-cover {padding:18px var(--gutter) 12px;min-height:158px;gap:16px;background-position:65% center}
+  .page-heading>div:first-child {min-width:0;max-width:100%;text-shadow:0 0 4px #fff9e9,0 1px 3px #fff9e9}
+  .page-heading h1 {font-size:31px;margin:5px 0 9px}
+  .trip-meta,#trip-dates,.page-kicker {font-size:12px;gap:4px}
+  #trip-dates {margin-left:2px;padding-left:6px}
+  .page-heading .trip-tools {max-width:100%;gap:5px;width:100%}
+  .trip-tools button {flex:auto;min-height:34px;padding:6px;gap:4px}
+  .workspace>.boards {grid-template-columns:minmax(0,1fr);grid-template-rows:clamp(300px,39dvh,400px) auto}
+  .boards>.plan {overflow:visible;scrollbar-gutter:auto}
+  .boards #planner-tabs {border-radius:17px 17px 0 0}
+  #planner-tabs>button {font-size:13px}
+  .transport-row button,.edit-button,.move-controls button {min-height:34px}
+  .map-card:not(.map-expanded) .map-legend {bottom:76px;padding:5px 7px}
+}
+@media(max-width:375px){
+  .top-nav {gap:0}
+  .brand {letter-spacing:.04em}
+  .trip-tools .secondary .icon {display:none}
+  .trip-tools .secondary {padding-inline:3px}
+}
