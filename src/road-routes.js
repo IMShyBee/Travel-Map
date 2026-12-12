@@ -6,6 +6,11 @@ export function isNanjingLeg({ from, to }) {
     && (from.lat !== to.lat || from.lng !== to.lng);
 }
 
+export function supportsRoadRoute({ from, to }) {
+  return [from, to].every(p => Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180)
+    && (from.lat !== to.lat || from.lng !== to.lng);
+}
+
 export const roadKey = ({ from, to }) => JSON.stringify([from.id, to.id, from.lat, from.lng, to.lat, to.lng]);
 const closeTo = ([lng, lat], p) => Math.hypot((lng - p.lng) * Math.cos(p.lat * Math.PI / 180), lat - p.lat) <= .003;
 
@@ -20,10 +25,14 @@ export function parseRoadRoute(data, leg, mode) {
 }
 
 let requestQueue = Promise.resolve(), nextRequest = 0;
+const cache = new Map();
 export function fetchRoadRoute(leg, mode, signal) {
   const task = requestQueue.then(async () => {
     signal?.throwIfAborted();
-    if (!isNanjingLeg(leg) || !Object.hasOwn(profiles, mode)) throw new Error('此路段暂不支持道路算路。');
+    if (!supportsRoadRoute(leg) || !Object.hasOwn(profiles, mode)) throw new Error('此路段暂不支持道路算路。');
+    const key = `${mode}:${roadKey(leg)}`;
+    const cached = cache.get(key);
+    if (cached && cached.until > Date.now()) return cached.route;
     const delay = nextRequest - Date.now();
     if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
     signal?.throwIfAborted();
@@ -31,7 +40,10 @@ export function fetchRoadRoute(leg, mode, signal) {
     const { from, to } = leg;
     const response = await fetch(`https://routing.openstreetmap.de/routed-${profiles[mode]}/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=simplified&geometries=geojson&steps=false`, { signal });
     if (!response.ok) throw new Error(response.status === 429 ? '算路服务繁忙，请稍后重试。' : '算路服务暂不可用，请稍后重试。');
-    return parseRoadRoute(await response.json(), leg, mode);
+    const route = parseRoadRoute(await response.json(), leg, mode);
+    if (cache.size >= 48) cache.delete(cache.keys().next().value);
+    cache.set(key, { route, until: Date.now() + 30 * 60_000 });
+    return route;
   });
   requestQueue = task.catch(() => {});
   return task;
@@ -39,7 +51,7 @@ export function fetchRoadRoute(leg, mode, signal) {
 
 export function selectedRoadRoute(day, leg) {
   const route = day?.roadRoutes?.[roadKey(leg)];
-  return route && Object.hasOwn(roadNames, route.mode) && Array.isArray(route.coordinates) && route.coordinates.length > 1 && Number.isFinite(route.distance) && Number.isFinite(route.duration) ? route : undefined;
+  return route && Object.hasOwn(roadNames, route.mode) && Array.isArray(route.coordinates) && route.coordinates.length > 1 && Number.isFinite(route.distance) && route.distance > 0 && Number.isFinite(route.duration) && route.duration > 0 ? route : undefined;
 }
 
 export function setRoadRoute(day, legs, leg, route) {

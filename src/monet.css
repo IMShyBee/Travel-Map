@@ -2,7 +2,7 @@
   --green:#406952; --deep:#243f36; --muted:#607267; --line:#dedfd2; --white:#fffcf5;
   --serif:'Songti SC',STSong,SimSun,serif;
   --lake:url('./lake.webp');
-  --gutter:clamp(14px,3.6vw,72px);
+  --gutter:clamp(12px,2vw,40px);
   background:#f9f6ed; color:#304c44;
 }
 .auth-page {background:linear-gradient(105deg,#fff9e9c9,#fff9e91a),var(--lake) center/cover}
@@ -10,30 +10,35 @@
 .auth-form input:not([type=file]) {padding:11px;background:#fffefa}
 .auth-submit {min-height:44px}
 .topbar {background:var(--white);border-color:var(--line)}
-.topbar .top-inner {padding-inline:var(--gutter);gap:12px}
+.topbar .top-inner {padding-inline:var(--gutter);gap:12px;min-height:56px}
 .brand,.auth-brand {font:700 21px var(--serif);letter-spacing:.12em}
 .brand small,.auth-brand small {font:10px Georgia,serif;letter-spacing:.2em}
 .brand-mark {border-radius:50% 46% 52% 45%}
 .top-nav {align-self:stretch;gap:clamp(6px,1.7vw,28px)}
 .top-nav button {height:100%;font-size:14px;padding-inline:6px;border-radius:0;font-weight:500}
 .top-nav .nav-current {background:transparent;box-shadow:inset 0 -3px var(--green);font-weight:700}
-.workspace {padding:0 0 clamp(12px,2.3vh,24px)}
+.workspace {padding:0 0 12px}
 .page-heading.trip-cover {
-  background:linear-gradient(90deg,#fff9e9f2,#fff9e9c4 25%,transparent 65%),var(--cover-image,var(--lake)) center 52%/cover;
-  color:var(--deep);border-radius:0;margin:0 0 clamp(12px,2.3vh,24px);
-  padding:18px var(--gutter) 18px 5%;height:auto;min-height:clamp(148px,23dvh,305px);
+  background:linear-gradient(90deg,#fffaf0f5,#fffaf0dc 32%,#fffaf077 65%,#fffaf0ba),var(--cover-image,var(--lake)) center 52%/cover;
+  color:var(--deep);border-radius:0;margin:0 0 12px;
+  padding:10px var(--gutter);height:auto;min-height:60px;
   align-items:center;flex-shrink:0;
 }
-.page-heading h1 {font:700 clamp(34px,3.7vw,64px)/1.2 var(--serif);letter-spacing:.1em;margin:8px 0 12px;text-wrap:balance}
-.page-kicker {font:13px Georgia,var(--serif);letter-spacing:.26em;color:var(--green);overflow-wrap:anywhere}
-.trip-meta,#trip-dates {display:flex;gap:7px;align-items:center;font-size:14px;flex-wrap:wrap;overflow-wrap:anywhere}
-#trip-dates {border-left:1px solid #576a5680;padding-left:14px;margin-left:7px}
-.page-heading .trip-tools {align-self:flex-end;gap:6px;flex-shrink:0}
-.trip-tools button {min-height:37px;box-shadow:0 2px 8px #293e321f;padding:8px 10px}
+.page-heading>div:first-child {display:flex;align-items:center;flex-wrap:wrap;gap:4px 18px}
+.page-heading h1 {font:700 clamp(21px,1.65vw,27px)/1.25 var(--serif);letter-spacing:.05em;margin:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.page-heading p {margin:0}
+.manage-cover {display:grid;gap:8px;align-content:center;min-height:145px;padding:20px;border-radius:12px;background-position:center;background-size:cover;overflow-wrap:anywhere}
+.manage-cover strong {font:700 26px var(--serif)}
+.manage-cover span {font-size:13px}
+.manage-cover + .dialog-actions {justify-content:space-between;margin-bottom:0}
+.trip-meta,#trip-dates {display:flex;gap:5px;align-items:center;font-size:13px;flex-wrap:wrap;overflow-wrap:anywhere}
+#trip-dates {border-left:1px solid #576a5680;padding-left:10px;margin-left:5px}
+.page-heading .trip-tools {gap:6px;flex-shrink:0}
+.trip-tools button {min-height:34px;padding:7px 10px;font-size:12px}
 .trip-tools .secondary {background:#fffcf5f2;border-color:transparent}
 .trip-tools .secondary:hover {background:#fff}
-.workspace>.boards {margin-inline:var(--gutter);gap:clamp(14px,1.7vw,26px)}
-.boards:not(.no-trip) {grid-template-columns:clamp(320px,32vw,475px) minmax(0,1fr)}
+.workspace>.boards {margin-inline:var(--gutter);gap:clamp(12px,1.1vw,20px)}
+.boards:not(.no-trip) {grid-template-columns:clamp(320px,29vw,440px) minmax(0,1fr)}
 .plan,.map-card {border-color:var(--line);box-shadow:0 4px 18px #46422c09;scrollbar-width:thin;scrollbar-color:#c7d1c2 transparent}
 .boards #planner-tabs {padding:0 4%;border-bottom:1px solid var(--line)}
 #planner-tabs>button {position:relative;background:none;border:0;border-radius:0;padding-block:16px;color:var(--muted);font-size:14px;font-weight:500}
@@ -63,13 +68,13 @@
 .map-buttons .icon-btn {width:36px;height:36px}
 @media(min-width:741px){
   .workspace>.boards {min-height:365px}
-  .page-heading>div:first-child {max-width:49%;text-shadow:0 1px 5px #fffcf5}
+  .page-heading>div:first-child {text-shadow:0 1px 5px #fffcf5}
 }
 @media(max-width:1050px){
   .top-nav {gap:4px}
   .top-nav button {font-size:12px}
   .top-nav :is(.nav-backup,.nav-signout) span {display:none}
-  .page-heading .trip-tools {max-width:48%;flex-shrink:1}
+  .trip-tools button {padding-inline:7px}
   .map-legend {bottom:84px}
 }
 @media(max-width:740px){
@@ -80,13 +85,18 @@
   .top-nav button {min-height:40px;padding-inline:5px}
   .top-nav .icon {width:17px;height:17px}
   .top-inner .storage-notice {margin-bottom:5px}
-  .page-heading.trip-cover {padding:18px var(--gutter) 12px;min-height:158px;gap:16px;background-position:65% center}
-  .page-heading>div:first-child {min-width:0;max-width:100%;text-shadow:0 0 4px #fff9e9,0 1px 3px #fff9e9}
-  .page-heading h1 {font-size:31px;margin:5px 0 9px}
-  .trip-meta,#trip-dates,.page-kicker {font-size:12px;gap:4px}
+  .page-heading.trip-cover {padding:7px var(--gutter);margin-bottom:8px;gap:7px;background-position:65% center;flex-wrap:nowrap}
+  .page-heading>div:first-child {max-width:100%;gap:3px 12px;text-shadow:0 0 4px #fff9e9}
+  .page-heading h1 {font-size:19px}
+  .trip-meta,#trip-dates {font-size:12px;gap:4px}
   #trip-dates {margin-left:2px;padding-left:6px}
-  .page-heading .trip-tools {max-width:100%;gap:5px;width:100%}
-  .trip-tools button {flex:auto;min-height:34px;padding:6px;gap:4px}
+  .page-heading .trip-tools {gap:4px;flex-wrap:nowrap}
+  .trip-tools button {width:38px;height:38px;padding:0;gap:0}
+  .trip-tools button span {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .trip-meta {flex-wrap:nowrap;min-width:0;max-width:100%}
+  .trip-meta span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #trip-dates {flex-wrap:nowrap}
+  .trip-meta .icon {width:13px;height:13px}
   .workspace>.boards {grid-template-columns:minmax(0,1fr);grid-template-rows:clamp(300px,39dvh,400px) auto}
   .boards>.plan {overflow:visible;scrollbar-gutter:auto}
   .boards #planner-tabs {border-radius:17px 17px 0 0}
@@ -97,6 +107,28 @@
 @media(max-width:375px){
   .top-nav {gap:0}
   .brand {letter-spacing:.04em}
-  .trip-tools .secondary .icon {display:none}
-  .trip-tools .secondary {padding-inline:3px}
+}
+.travel-totals {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px;color:var(--green);font-size:13px}
+.travel-totals small {margin-left:auto;color:var(--muted);font-size:11px}
+.map-card .pin-label {max-width:180px;text-overflow:ellipsis;overflow:hidden}
+.map-card .compact-label:not(:hover,:focus,.focused,.selected) .pin-label {visibility:hidden}
+.map-card .map-marker:is(:hover,:focus,.focused) {z-index:3000!important}
+.map-card .map-marker:is(:hover,:focus,.focused) .pin-label {white-space:normal;min-width:max-content;max-width:none}
+.map-card .map-pin.skipped {background:#807b70;opacity:.8}
+#dialog:not(:has(.journal-cover)) {border:1px solid var(--line);border-radius:20px;background:linear-gradient(#eef1e6,transparent 95px),var(--white)}
+#dialog:not(:has(.journal-cover)) h2 {margin:6px 0 18px}
+#dialog .planner-form,#dialog #point-form {gap:14px}
+#dialog :is(input:not([type=file],[type=checkbox]),select,textarea):focus {outline:2px solid #71917a;outline-offset:2px}
+#dialog .transport-endpoints {font:700 18px var(--serif);margin-bottom:6px}
+#dialog .road-options {padding:15px;background:#edf1e6;border-radius:14px}
+#dialog .road-options .backup-actions {margin:10px 0}
+#dialog .road-options button {flex:auto;min-height:40px}
+#dialog .road-options p {line-height:1.6}
+#dialog .transport-option {background:#faf7ee;border-radius:12px;padding:14px}
+#dialog .compare-heading {margin:20px 0 10px;color:var(--muted);font-size:13px}
+#dialog #road-status {background:var(--white);padding:8px;border-radius:8px;color:#85472e}
+@media(max-width:740px){
+  #dialog:not(:has(.journal-cover)) {padding:16px}
+  #dialog .backup-actions>* {min-height:40px}
+  #dialog .planner-form input:not([type=checkbox]),#point-form input:not([type=checkbox]) {font-size:16px}
 }

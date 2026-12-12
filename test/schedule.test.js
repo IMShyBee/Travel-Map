@@ -1,8 +1,43 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scheduleDay, timePreference, visitHours } from '../src/schedule.js';
+import { scheduleDay, timePreference, travelTotals, visitHours } from '../src/schedule.js';
+import { roadKey } from '../src/road-routes.js';
+import { anchoredRoute } from '../src/planner.js';
+import { getLegs } from '../src/trip.js';
 
 const stop = (id, hours, lng = 115, stayMinutes = 45) => ({ id, hours, lng, lat: 28, stayMinutes, status: 'planned' });
+
+const walking = { mode:'walk', coordinates:[[115,28],[115.01,28]], distance:1200, duration:901 };
+
+test('road time and totals include fixed endpoints, rounding each leg up and skipping missed visits', () => {
+  const hotel = stop('hotel', []);
+  const points = [stop('a', [], 115.01), {...stop('skip', []),status:'skipped'}, stop('b', [], 115.02)];
+  const legs = getLegs(anchoredRoute({points,startId:'hotel',endId:'hotel'}, [hotel]));
+  const roadRoutes = Object.fromEntries(legs.map(leg => [roadKey(leg),walking]));
+  const result = scheduleDay(points, {start:hotel,end:hotel,roadRoutes});
+  assert.deepEqual(result.visits.map(v => v.start), [556,617]);
+  const totals = travelTotals({roadRoutes},legs);
+  assert.equal(totals.minutes,48);
+  assert.equal(totals.km.toFixed(1),'3.6');
+  assert.equal(totals.estimated,0);
+  delete roadRoutes[roadKey(legs[1])];
+  assert.equal(travelTotals({roadRoutes},legs).estimated,1);
+});
+
+test('a chosen road leg stays adjacent; restoring estimates allows a different order', () => {
+  const a = stop('a',[9]), b = stop('b',[11]), c = stop('c',[10]);
+  const roadRoutes = {[roadKey({from:a,to:b})]:walking};
+  assert.ok(scheduleDay([a,b,c],{roadRoutes}).conflictIds);
+  assert.ok(scheduleDay([a,b,c],{fixedOrder:true}).conflictIds);
+  assert.deepEqual(scheduleDay([a,b,c]).points,[a,c,b]);
+});
+
+test('a long road transfer can block a late fixed endpoint even when the straight-line estimate fits', () => {
+  const last = stop('last',[23],115.01), end = stop('hotel',[]);
+  const roadRoutes = {[roadKey({from:last,to:{...end,id:'hotel:end'}})]:walking};
+  assert.equal(scheduleDay([last],{end,roadRoutes}).endBlocked,true);
+  assert.equal(scheduleDay([last],{end}).visits.length,1);
+});
 
 test('a morning visit precedes an evening visit even when the latter is closer', () => {
   const points = [stop('night', [19]), stop('morning', [9, 10], 115.04)];

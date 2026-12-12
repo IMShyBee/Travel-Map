@@ -1,3 +1,5 @@
+import { selectedRoadRoute } from './road-routes.js';
+
 export const defaultStay = 45;
 const hours = Array.from({ length: 24 }, (_, i) => i);
 const dayEnd = 1440;
@@ -30,19 +32,54 @@ function distance(a, b) {
   return 12742 * Math.asin(Math.sqrt(Math.min(1, h)));
 }
 
-// A rough city travel estimate, not road routing. Same-location transfers take zero minutes.
-const travel = (km) => Math.ceil(km * 4);
-
-export function scheduleDay(points, { start, end } = {}) {
-  const stops = points.filter((p) => p.status !== 'skipped').map((p, i) => ({ point: p, windows: windows(p), stay: p.stayMinutes ?? defaultStay, bit: 1n << BigInt(i) }));
-  if (!stops.length) return travel(distance(start, end)) > dayEnd ? { conflictIds: [], endBlocked: true } : { points: [...points], visits: [] };
-  // Prefer a normal day start, but allow earlier times when an explicit window requires it.
-  const departure = Math.min(9 * 60, ...stops.filter(({ point }) => visitHours(point).length).map(({ windows }) => windows[0][0]));
-  const result = searchSchedule(points, stops, start, end, departure);
-  return result.conflictIds && departure > 0 ? searchSchedule(points, stops, start, end, 0) : result;
+export function legEstimate(day, { from, to }) {
+  const road = from && to && selectedRoadRoute(day, { from, to });
+  if (road) return { km: road.distance / 1000, minutes: Math.ceil(road.duration / 60), mode: road.mode };
+  const km = distance(from, to);
+  return { km, minutes: Math.ceil(km * 4) };
 }
 
-function searchSchedule(points, stops, start, end, departure) {
+export function travelTotals(day, legs) {
+  const total = { km: 0, minutes: 0, estimated: 0 };
+  for (const leg of legs) {
+    const { km, minutes, mode } = legEstimate(day, leg);
+    total.km += km;
+    total.minutes += minutes;
+    if (!mode) total.estimated++;
+  }
+  return total;
+}
+
+export function scheduleDay(points, { start, end, roadRoutes, fixedOrder = false } = {}) {
+  // Use the same role-specific keys as anchoredRoute, even for a round trip.
+  if (start) start = { ...start, id: `${start.id}:start` };
+  if (end) end = { ...end, id: `${end.id}:end` };
+  const stops = points.filter((p) => p.status !== 'skipped').map((p, i) => ({ point: p, windows: windows(p), stay: p.stayMinutes ?? defaultStay, bit: 1n << BigInt(i) }));
+  const cache = new Map();
+  const cost = (from, to) => {
+    if (!cache.has(from)) cache.set(from, new Map());
+    const row = cache.get(from);
+    if (!row.has(to)) row.set(to, legEstimate({ roadRoutes }, { from, to }));
+    return row.get(to);
+  };
+  if (!stops.length) return cost(start, end).minutes > dayEnd ? { conflictIds: [], endBlocked: true } : { points: [...points], visits: [] };
+  const chain = [start, ...stops.map(s => s.point), end];
+  const follows = new Map(), precedes = new Map();
+  for (let i = 1; i < chain.length; i++) {
+    const from = chain[i - 1], to = chain[i];
+    if (fixedOrder || cost(from, to).mode) {
+      follows.set(from, to);
+      precedes.set(to, from);
+    }
+  }
+  const constraints = { start, end, cost, follows, precedes };
+  // Prefer a normal day start, but allow earlier times when an explicit window requires it.
+  const departure = Math.min(9 * 60, ...stops.filter(({ point }) => visitHours(point).length).map(({ windows }) => windows[0][0]));
+  const result = searchSchedule(points, stops, constraints, departure);
+  return result.conflictIds && departure > 0 ? searchSchedule(points, stops, constraints, 0) : result;
+}
+
+function searchSchedule(points, stops, { start, end, cost, follows, precedes }, departure) {
   const initial = { mask: 0n, at: -1, finish: departure, km: 0, order: [] };
   let states = [initial];
   for (let depth = 0; depth < stops.length; depth++) {
@@ -54,13 +91,18 @@ function searchSchedule(points, stops, start, end, departure) {
       for (let i = 0; i < stops.length; i++) {
         const stop = stops[i];
         if (state.mask & stop.bit) continue;
-        const km = distance(previous, stop.point);
-        const arrival = state.finish + travel(km);
+        if (follows.has(previous) && follows.get(previous) !== stop.point) continue;
+        if (precedes.has(stop.point) && precedes.get(stop.point) !== previous) continue;
+        const last = depth === stops.length - 1;
+        if (!last && follows.has(stop.point) && follows.get(stop.point) === end) continue;
+        if (last && precedes.has(end) && precedes.get(end) !== stop.point) continue;
+        const { km, minutes } = cost(previous, stop.point);
+        const arrival = state.finish + minutes;
         const window = stop.windows.find(([from, to]) => Math.max(from, arrival) + stop.stay <= to);
         if (!window) { blocked.add(stop.point.id); continue; }
         const begin = Math.max(arrival, window[0]), finish = begin + stop.stay;
-        const toEnd = distance(stop.point, end);
-        if (finish + travel(toEnd) > dayEnd) { blocked.add(stop.point.id); endBlocked = true; continue; }
+        const { km: toEnd, minutes: endMinutes } = cost(stop.point, end);
+        if (finish > dayEnd || (last && finish + endMinutes > dayEnd)) { blocked.add(stop.point.id); endBlocked = true; continue; }
         next.push({ mask: state.mask | stop.bit, at: i, finish, km: state.km + km, score: state.km + km + toEnd, order: [...state.order, { index: i, start: begin, end: finish }] });
       }
     }

@@ -1,0 +1,66 @@
+.sheet-handle {display:none}
+.stop.focused {outline:2px solid #779883;outline-offset:-2px}
+.map-marker.focused .map-pin {outline:5px solid #fffcf5cf;box-shadow:0 0 0 8px #40695277}
+.map-marker.focused .pin-label {background:var(--deep);color:white}
+body:has(dialog[open]) {overflow:hidden}
+#dialog:has(.journal-cover) {padding:0;scroll-padding-block:42px 88px}
+.journal-cover {position:relative;isolation:isolate;color:white;padding:13px 20px 20px;background:#496456;display:grid;align-content:space-between;min-height:clamp(122px,22dvh,208px)}
+#journal-image,.journal-cover::after {position:absolute;inset:0;z-index:-1;background:var(--lake) center/cover}
+#journal-image img {width:100%;height:100%;object-fit:cover}
+.journal-cover::after {content:'';background:linear-gradient(#132e2cab,transparent 43%,#132e2cba)}
+.journal-cover .dialog-top {font:13px Georgia,serif;letter-spacing:.12em}
+.journal-cover .icon-btn {background:var(--white);border-radius:50%;width:36px;height:36px}
+.journal-cover h2 {font-size:30px;margin:12px 0 0;letter-spacing:.08em}
+.journal-body {padding:17px 20px 22px}
+.journal-body .point-meta {font-size:13px;flex-wrap:wrap}
+.journal-body .candidate-tags span:first-child {background:#f5e6d5;color:#874b33}
+.journal-body .note-form {margin-top:20px;gap:6px}
+.journal-body :is(.note-form label,h3) {font:700 17px var(--serif);letter-spacing:.08em}
+.journal-body textarea {border:0;line-height:28px;padding:0 5px;border-radius:0;background:repeating-linear-gradient(transparent 0 27px,var(--line) 27px 28px)}
+.journal-cover ~ .dialog-actions {position:sticky;bottom:0;z-index:1;margin:0;background:var(--white);border-top:1px solid var(--line);padding:12px 14px max(12px,env(safe-area-inset-bottom));justify-content:space-between}
+.journal-cover ~ .dialog-actions>* {flex:auto;min-height:38px}
+#dialog:has(#travel-album) {width:min(720px,calc(100% - 24px));overflow-wrap:anywhere}
+#travel-album>h3 {margin:26px 0 10px;display:flex;align-items:center;gap:14px;color:var(--green);font:15px Georgia,serif;letter-spacing:.1em}
+#travel-album>h3::after {content:'';height:1px;flex:1;background:var(--line)}
+.album-place {display:flex;width:100%;align-items:center;gap:6px;text-align:left;background:none;border:0;padding:0 0 10px;font:700 19px var(--serif)}
+.album-place small {margin-left:auto;font:12px system-ui;white-space:nowrap;color:var(--green)}
+.album-place:hover {color:var(--orange)}
+.album-section p {white-space:pre-wrap;line-height:1.7;font-size:14px;padding-left:12px;border-left:3px solid #e6d5b9;color:var(--muted)}
+.zoom-photo {display:block;border:0;padding:0;width:100%;height:100%;background:none;cursor:zoom-in}
+.album-section .photo-grid {grid-auto-flow:dense;grid-auto-rows:clamp(88px,26vw,170px)}
+.album-section .photo-grid img {height:100%}
+.album-section figure:only-child {grid-column:1/-1;grid-row:span 2}
+.album-section figure:first-child:nth-last-child(2) {grid-column:span 2}
+.album-section figure:first-child:nth-last-child(n+3) {grid-column:span 2;grid-row:span 2}
+#viewer {padding:0;border:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:#10221cf7;border-radius:0;color:white;overflow:hidden}
+#viewer img {width:100%;height:100%;object-fit:contain;touch-action:pan-y pinch-zoom}
+#viewer button,#viewer output {position:absolute;background:#10221cbf;color:white;border:none;border-radius:24px;padding:12px}
+#viewer button:first-child {top:max(16px,env(safe-area-inset-top));right:16px}
+#viewer button:not(:first-child) {top:calc(50% - 24px);right:10px}
+#viewer button:nth-child(2) {left:10px;right:auto;transform:rotate(180deg)}
+#viewer.single button:not(:first-child) {display:none}
+#viewer output {bottom:max(16px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font:16px Georgia}
+@media(max-width:740px){
+  .workspace>.boards:not(.no-trip) {
+    --map-height:clamp(280px,40dvh,460px);
+    height:max(480px,calc(100dvh - 14px));gap:0;
+    grid-template-rows:clamp(0px,var(--drag-height,var(--map-height)),100% - 40px) 40px minmax(0,1fr);
+  }
+  .workspace>.boards[data-level="0"] {--map-height:calc(100% - 40px)}
+  .workspace>.boards[data-level="2"] {--map-height:0px}
+  .boards:not(.no-trip) .sheet-handle {display:grid;place-items:center;grid-row:2;touch-action:none;cursor:ns-resize;border:0;background:none;padding:0;color:var(--green)}
+  .sheet-handle span {background:#8fa898;border-radius:6px;width:48px;height:5px}
+  .boards[data-level="0"] .sheet-handle::after {content:'展开行程';font-size:12px}
+  .boards[data-level="2"] .sheet-handle::after {content:'显示地图';font-size:12px}
+  .boards[data-level="2"]:not(.no-trip,.dragging) .map-slot {visibility:hidden}
+  .boards:not(.no-trip) .map-slot {overflow:clip}
+  .boards:not(.no-trip) .map-slot>.map-card:not(.map-expanded) {min-height:260px}
+  .boards[data-level="0"]:not(.dragging) .plan {visibility:hidden;padding:0;border:0}
+  .boards>.plan {grid-row:3;overflow-y:auto;overscroll-behavior:auto;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .boards #planner-tabs {z-index:3}
+  #dialog:has(.journal-cover) {margin:auto 0 0;max-width:100%;width:100%;max-height:90dvh;border-radius:22px 22px 0 0;scroll-padding-bottom:118px}
+  .journal-body textarea {font-size:16px}
+  .journal-cover ~ .dialog-actions {padding-inline:10px}
+  .journal-cover ~ .dialog-actions>* {padding-inline:6px;font-size:12px;min-height:42px}
+  .journal-cover ~ .dialog-actions .icon {display:none}
+}

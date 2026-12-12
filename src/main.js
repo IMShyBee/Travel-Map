@@ -2,14 +2,14 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { getLegs, movePoint, nextStop, trips as sampleTrips } from './trip.js';
 import { anchoredRoute, createPlan, createVisit, dayAnchors, labelsFor, placeIdOf, syncVisitPlace } from './planner.js';
-import { clock, defaultStay, scheduleDay, timePreference, visitHours } from './schedule.js';
+import { clock, defaultStay, legEstimate, scheduleDay, timePreference, travelTotals, visitHours } from './schedule.js';
 import { resolveCity, searchCities } from './destinations.js';
 import { createMediaSync } from './media-sync.js';
 import { normalizeImage } from './media-image.js';
 import { amapSearchUrl, googleDirectionsUrl, isMobileMapDevice } from './map-links.js';
 import { isCoverImage, prepareCover } from './cover.js';
 import { transportOptions } from './transport.js';
-import { fetchRoadRoute, isNanjingLeg, roadKey, roadNames, selectedRoadRoute, setRoadRoute } from './road-routes.js';
+import { fetchRoadRoute, supportsRoadRoute, roadKey, roadNames, selectedRoadRoute, setRoadRoute } from './road-routes.js';
 import { buildOverview, dayColor, photosAtPlace } from './overview.js';
 import { sortedTrips, tripDayDate, validTripDate } from './trip-dates.js';
 import { loadTripState, saveTripState } from './state.js';
@@ -18,6 +18,9 @@ import { readPhotos, removePhoto, removePhotos, writePhoto, writePhotos } from '
 import { getSyncView, queueTripStateSync, subscribeSync } from './sync.js';
 import { createTripBackup, parseTripBackup } from './backup.js';
 import { backupTripState, readRecoveryState } from './sync-state.js';
+import { setupSheet } from './travel-sheet.js';
+import { setupViewer } from './photo-viewer.js';
+import './journal.css';
 
 const icon = (name, size = 18) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#lucide-${name}"></use></svg>`;
 const iconFiles = import.meta.glob('/node_modules/lucide/icons/{arrow-right,bed-double,calendar-days,camera,check,chevron-down,chevron-right,chevron-up,clock-3,compass,flag,globe,hard-drive,images,info,locate-fixed,log-out,map,map-pin,map-pinned,maximize,minimize,minus,navigation,pencil,plane,plus,route,train-front,x}.svg', { eager: true, query: '?raw', import: 'default' });
@@ -97,14 +100,18 @@ $('#app').innerHTML = `<div class="svg-library" aria-hidden="true"><svg xmlns="h
   </div></header>
   <main class="workspace">
     <section class="page-heading trip-cover"><div>
-      <div class="page-kicker" id="cover-label"></div>
       <h1 id="trip-name"></h1>
       <div class="trip-meta">${icon('map-pin', 16)} <span id="trip-location"></span><span id="trip-dates">${icon('calendar-days', 16)} <span id="cover-duration"></span></span></div>
       <p id="trip-summary"></p></div>
-      <div class="trip-tools"><button class="secondary edit-trip-btn" data-action="edit-trip">${icon('pencil', 15)} 编辑计划</button><button class="secondary world-btn" data-action="world">${icon('globe', 17)} <span>世界地图</span></button><button class="secondary delete-trip-btn" data-action="delete-trip">删除计划</button><button class="primary" data-action="new-trip">${icon('plus', 16)} 新建旅行</button></div>
+      <div class="trip-tools">
+        <button class="secondary world-btn" data-action="world">${icon('globe', 17)} <span>世界地图</span></button>
+        <button class="secondary" data-action="manage-trip" title="管理计划" aria-haspopup="dialog">${icon('pencil', 16)} <span>管理计划</span></button>
+        <button class="primary" data-action="new-trip" title="新建旅行">${icon('plus', 18)} <span>新建旅行</span></button>
+      </div>
     </section>
     <div class="boards">
-      <aside class="plan" aria-label="旅行行程">
+      <button type="button" class="sheet-handle" aria-controls="travel-plan"><span></span></button>
+      <aside id="travel-plan" class="plan" aria-label="旅行行程">
         <div id="planner-tabs" class="planner-modes" aria-label="旅行视图"></div>
         <div id="planner-controls" hidden></div>
         <div id="trip-collage" hidden></div>
@@ -125,6 +132,12 @@ $('#app').innerHTML = `<div class="svg-library" aria-hidden="true"><svg xmlns="h
     </div>
   </main>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <dialog id="viewer" aria-label="查看照片">
+    <button aria-label="关闭大图" autofocus>${icon('x',22)}</button>
+    <button aria-label="上一张">${icon('chevron-right',24)}</button>
+    <img alt=""><button aria-label="下一张">${icon('chevron-right',24)}</button>
+    <output aria-live="polite"></output>
+  </dialog>
   <div class="toast" role="status" hidden></div>`;
 
 const map = L.map('map', { zoomControl: false, zoomSnap: 0.5, worldCopyJump: true, attributionControl: false }).setView(currentTrip()?.center || [30, 122], currentTrip() ? 14 : 3);
@@ -188,6 +201,8 @@ function setTiles() {
 const routeLayer = L.layerGroup().addTo(map);
 const markerLayer = L.layerGroup().addTo(map);
 const dialog = $('#dialog');
+const viewPhotos = setupViewer($('#viewer'));
+const halfSheet = setupSheet($('.boards'), () => map.invalidateSize());
 const toast = $('.toast');
 
 function notify(message, undo) {
@@ -237,17 +252,15 @@ function render() {
   const trip = currentTrip();
   renderCover(trip);
   $('#trip-dates').hidden = !trip;
-  $('#cover-label').textContent = trip ? trip.coverLabel || '' : 'TRIP STARMAP';
   $('.world-trip-picker').hidden = !world || !trip;
   $('#trip-summary').hidden = !!trip;
-  $('[data-action="edit-trip"]').hidden = !trip;
-  $('[data-action="delete-trip"]').hidden = !trip;
+  $('[data-action="manage-trip"]').hidden = !trip;
   $('[data-action="world"]').hidden = !trip;
   $('.plan').hidden = !trip;
   $('.boards').classList.toggle('no-trip', !trip);
   if (!trip) {
     $('#overview-photos').hidden = true;
-    $('#trip-name').textContent = '我的旅行';
+    $('#trip-name').title = $('#trip-name').textContent = '我的旅行';
     $('#trip-location').textContent = '暂无计划';
     $('#trip-summary').textContent = '点击「新建旅行」，开始安排下一段旅程。';
     $('#map-title').textContent = '世界地图';
@@ -256,7 +269,7 @@ function render() {
     renderMap();
     return;
   }
-  $('#trip-name').textContent = overview && !world && trip.coverTitle ? trip.coverTitle : trip.name;
+  $('#trip-name').title = $('#trip-name').textContent = overview && !world && trip.coverTitle ? trip.coverTitle : trip.name;
   $('#trip-location').textContent = trip.location;
   const range = dateRange(trip, days.length);
   $('#cover-duration').textContent = range ? `${range} · ${days.length} 天` : trip.duration || `${days.length} 天`;
@@ -273,7 +286,9 @@ function render() {
   const { start, end } = dayAnchors(day(), anchors());
   const legs = getLegs(anchoredRoute(day(), anchors()));
   const legByArrival = new Map(legs.map((leg, index) => [leg.to.id, { leg, index }]));
+  const total = travelTotals(day(), legs);
   $('#day-content').innerHTML = `<div class="day-title"><div><span class="eyebrow">DAILY ITINERARY</span><h2>${safe(title)}</h2></div><button class="edit-button ${editing ? 'editing' : ''}" data-action="edit" aria-pressed="${editing}">${icon(editing ? 'check' : 'pencil', 14)} ${editing ? '完成编辑' : '编辑'}</button></div>
+    ${legs.length ? `<div class="travel-totals">${icon('route', 17)} <strong>约 ${total.km.toFixed(1)} 公里 · ${total.minutes} 分钟</strong><small>${total.estimated ? `${total.estimated} 段按直线估算` : '全程按路网估算'}</small></div>` : ''}
     <div class="progress"><div><span>行程进度</span><strong>${visited} / ${points.length}${skipped ? ` · 已跳过 ${skipped}` : ''}</strong></div><div class="progress-track" aria-hidden="true"><span style="width:${points.length ? visited / points.length * 100 : 0}%"></span></div></div>
     <ol class="stops">${endpointRow('start', '起点', start)}${points.map((p, i) => `${transportRow(legByArrival.get(p.id))}<li class="stop ${p.status} ${p.id === next?.id ? 'current' : ''}"><button class="stop-open" data-action="point" data-id="${safe(p.id)}"><span class="stop-index">${p.status === 'visited' ? icon('check', 14) : p.status === 'skipped' ? icon('minus', 13) : anchorTypes[p.kind] ? icon(anchorTypes[p.kind][1], 14) : i + 1}</span><span class="stop-copy"><strong>${safe(p.name)}</strong><small>${icon('clock-3', 12)} ${safe(pointTime(p))} <b>·</b> ${safe(visitCategory(p))}</small></span>${p.id === next?.id ? '<span class="stop-status">下一站</span>' : ''}${editing ? '' : icon('chevron-right', 15)}</button>
     ${editing ? `<div class="move-controls"><button data-action="move" data-id="${safe(p.id)}" data-offset="-1" ${i === 0 ? 'disabled' : ''} aria-label="上移 ${safe(p.name)}">${icon('chevron-up', 15)}</button><button data-action="move" data-id="${safe(p.id)}" data-offset="1" ${i === points.length - 1 ? 'disabled' : ''} aria-label="下移 ${safe(p.name)}">${icon('chevron-down', 15)}</button></div>` : ''}</li>`).join('') || '<li class="empty">今天还没有中途站。</li>'}${end ? transportRow(legByArrival.get(`${end.id}:end`)) : ''}${endpointRow('end', '终点', end)}</ol>
@@ -281,7 +296,8 @@ function render() {
     ${day().schedule?.length ? '<p class="muted schedule-note">时间为估算，未计入实时路况和营业限制。</p>' : ''}
     <button class="add-stop" data-action="${picking === 'visits' ? 'cancel-pick' : 'add'}">${icon(picking === 'visits' ? 'check' : 'plus', 17)} ${picking === 'visits' ? '完成选点' : '添加行程点位'}</button>
     <button class="add-stop" data-action="add-anchor">${icon('plus', 16)} 添加酒店或交通地点</button>`;
-  $('.world-btn span').textContent = world ? '返回当天路线' : '世界地图';
+  $('.world-btn').title = $('.world-btn span').textContent = world ? '返回当天路线' : '世界地图';
+  $('.world-btn .icon use').setAttribute('href', world ? '#lucide-route' : '#lucide-globe');
   $('#map-title').textContent = world ? '世界地图' : overview ? '全程总览' : exploring ? '候选景点地图' : `DAY ${String(dayIndex + 1).padStart(2, '0')} · ${title}`;
   $('#map-subtitle').textContent = world ? '点击地图标记切换旅行' : overview ? '点标记查看地点照片' : picking === 'visits' ? '连续点击标记，加入当天行程' : exploring ? '点击景点，选择安排在哪一天' : legs.some(leg => selectedRoadRoute(day(), leg)) ? '实线：道路路线 · 虚线：示意' : day().routed === false ? '安排当天路线后显示连线' : '示意路线 · 非实时导航';
   $('#legend').hidden = world || overview || exploring || day().routed === false;
@@ -294,7 +310,8 @@ function transportRow(entry) {
   if (!entry) return '';
   const { leg: { from, to }, index } = entry;
   const route = selectedRoadRoute(day(), entry.leg);
-  return `<li class="transport-row"><button type="button" data-action="transport" data-index="${index}" aria-label="${safe(`${from.name}到${to.name}的交通方案`)}">${icon('route', 13)} ${route ? `${roadNames[route.mode]} · ${roadSummary(route)}` : '交通方案'} ${icon('chevron-right', 13)}</button></li>`;
+  const text = route ? `${roadNames[route.mode]} · ${roadSummary(route)}` : `交通方案 · 估算 ${legEstimate(day(), entry.leg).minutes} 分钟`;
+  return `<li class="transport-row"><button type="button" data-action="transport" data-index="${index}" aria-label="${safe(`${from.name}到${to.name}的交通方案，${text}`)}">${icon('route', 13)} ${text} ${icon('chevron-right', 13)}</button></li>`;
 }
 
 const roadSummary = route => `约 ${Math.ceil(route.duration / 60)} 分钟 · ${(route.distance / 1000).toFixed(1)} 公里`;
@@ -309,17 +326,45 @@ function showTransport(index, message = '') {
   const meta = samePlace ? '两站位置基本相同，无需换乘。' : `直线距离约 ${km.toFixed(1)} 公里 · 以下为预计耗时`;
   showDialog(`<div class="dialog-top"><span class="eyebrow">两站之间</span>${closeButton()}</div><h2 id="dialog-title">交通方案</h2>
     <p class="transport-endpoints">${safe(from.name)} → ${safe(to.name)}</p><p class="muted">${meta}</p>
-    ${isNanjingLeg(leg) ? `<section class="road-options"><h3>沿道路规划 · 南京试点</h3><p class="muted">${selected ? `当前已选：${roadNames[selected.mode]} · ${roadSummary(selected)}` : '选择方式后，只更新这一路段，不改行程顺序。'}</p><div class="backup-actions">${Object.entries(roadNames).map(([mode, name]) => `<button type="button" class="secondary" data-action="road-route" data-index="${index}" data-mode="${mode}" aria-pressed="${selected?.mode === mode}">${name}路线</button>`).join('')}${selected ? `<button type="button" class="secondary" data-action="road-reset" data-index="${index}">恢复示意线</button>` : ''}</div><p id="road-status" role="status" ${message ? '' : 'hidden'}>${safe(message)}</p><p class="muted">只在点击时发送两端坐标到 FOSSGIS。预计耗时不含实时路况。路线数据 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">纠正地图</a></p></section>` : ''}
+    ${supportsRoadRoute(leg) ? `<section class="road-options"><h3>道路路线</h3>
+      <p class="muted">${selected ? `当前已选：${roadNames[selected.mode]} · ${roadSummary(selected)}` : `当前按直线估算 ${legEstimate(day(), leg).minutes} 分钟。`}</p>
+      <div class="backup-actions">${Object.entries(roadNames).map(([mode, name]) => `<button type="button" class="secondary" data-action="road-route" data-index="${index}" data-mode="${mode}" aria-pressed="${selected?.mode === mode}">${name}路线</button>`).join('')}${selected ? `<button type="button" class="secondary" data-action="road-reset" data-index="${index}">恢复示意线</button>` : ''}</div>
+      <p id="road-status" role="status" ${message ? '' : 'hidden'}>${safe(message)}</p>
+      <p class="muted">选择后按原顺序更新时间。自动排程时这两站会保持相邻，恢复示意线可解除限制。</p>
+      <p class="muted">点击查询会将两端坐标发送至 FOSSGIS。耗时不含实时路况。© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">纠正地图</a></p></section>` : ''}
+    <h3 class="compare-heading">其他出行估算 · 仅供比较</h3>
     <div class="transport-options">${options.map(option => `<section class="transport-option"><h3>${icon(option.kind.includes('metro') ? 'train-front' : option.kind === 'taxi' ? 'navigation' : 'map-pin', 16)} ${option.title}<span>约 ${option.minutes} 分钟</span></h3>
       ${option.steps ? `<ol>${option.steps.map(step => `<li><span>${safe(step.line ? `${step.line}：${step.from} → ${step.to}（${step.stops} 站）` : step.text)}</span><span>约 ${step.minutes} 分钟</span></li>`).join('')}</ol>` : ''}</section>`).join('')}</div>
     ${samePlace ? '' : `<p class="muted">步行和打车按直线距离加绕行系数估算，打车含预计等车时间，未检查道路是否可通行。${inNanjing ? '地铁仅覆盖南京部分线路，含进站、候车和换乘估算，不含实时班次。' : '这个区域暂没有内置公交或地铁线路。'}</p>`}`);
+}
+
+function updateTransport(index, route) {
+  const current = day();
+  const legs = getLegs(anchoredRoute(current, anchors()));
+  const leg = legs[index];
+  if (!leg) return;
+  const roadRoutes = setRoadRoute(current, legs, leg, route);
+  const result = scheduleDay(current.points, { ...dayAnchors(current, anchors()), roadRoutes, fixedOrder: true });
+  const previous = { roadRoutes: current.roadRoutes, schedule: current.schedule };
+  current.roadRoutes = roadRoutes;
+  if (result.conflictIds) delete current.schedule;
+  else current.schedule = result.visits;
+  if (!save()) {
+    Object.assign(current, previous);
+    showTransport(index, '无法保存，已恢复原路线和时间。');
+    return;
+  }
+  exploring = overview = false;
+  render();
+  const blocked = result.conflictIds?.map(id => current.points.find(p => p.id === id)?.name).join('、');
+  showTransport(index, result.conflictIds ? `路线已保存，但${blocked || '终点'}无法在指定时段内到达或完成游玩。已清除旧预计时间，请调整时段或交通方式。` : '已按原顺序更新路线和预计时间。');
 }
 
 async function applyRoadRoute(index, mode, control) {
   const current = day();
   const legs = getLegs(anchoredRoute(current, anchors()));
   const leg = legs[index];
-  if (!leg || !isNanjingLeg(leg) || roadRequest) return;
+  if (!leg || !supportsRoadRoute(leg) || roadRequest) return;
   const controller = new AbortController();
   roadRequest = controller;
   const msg = $('#road-status');
@@ -330,12 +375,7 @@ async function applyRoadRoute(index, mode, control) {
   try {
     const route = await fetchRoadRoute(leg, mode, controller.signal);
     if (!dialog.open || !control.isConnected || current !== day() || !getLegs(anchoredRoute(current, anchors())).some(item => roadKey(item) === roadKey(leg))) return;
-    const previous = current.roadRoutes;
-    current.roadRoutes = setRoadRoute(current, legs, leg, route);
-    if (!save()) { current.roadRoutes = previous; throw new Error('无法保存路线，请检查本机存储。'); }
-    exploring = overview = false;
-    render();
-    showTransport(index, '已在地图更新这一段路线。');
+    updateTransport(index, route);
   } catch (error) {
     if (control.isConnected && dialog.open) msg.textContent = controller.signal.aborted ? '算路超时，已保留原路线。' : `${error.message} 已保留原路线。`;
   } finally {
@@ -375,6 +415,7 @@ function renderTripCollage() {
 }
 
 function renderMap() {
+  queueLabels();
   routeLayer.clearLayers(); markerLayer.clearLayers();
   showRoadCredit(false);
   if (world || !currentTrip()) {
@@ -424,6 +465,7 @@ function renderMap() {
     const kind = anchorTypes[p.kind];
     const marker = L.marker(movable ? relocating.coords : [p.lat, p.lng], { draggable: movable, autoPan: movable, zIndexOffset: movable ? 1000 : 0, keyboard: !relocating || movable, icon: L.divIcon({ className: `map-marker${kind ? ` anchor-marker ${p.kind}` : role !== 'visit' ? ' candidate-marker' : ''}${movable ? ' marker-relocating' : ''}`, iconSize: [34, 34], iconAnchor: [17, 17], html: `<span class="map-pin ${state}">${kind ? icon(kind[1], 17) : role !== 'visit' ? icon('map-pin', 16) : p.status === 'visited' ? icon('check', 17) : p.status === 'skipped' ? '–' : index + 1}</span><span class="pin-label ${state}">${safe(p.name)}</span>` }) }).addTo(markerLayer);
     marker.getElement()?.setAttribute('aria-label', movable ? `拖动调整${p.name}的位置` : p.name);
+    marker.getElement().dataset.place = placeIdOf(p);
     marker.on('click', () => {
       if (!relocating) picking === 'visits' ? addMapVisit(p) : picking ? pickLocation(L.latLng(p.lat, p.lng)) : showPoint(p.id);
     });
@@ -509,6 +551,26 @@ function renderOverviewPhotos() {
   panel.innerHTML = `<header><div><span class="eyebrow">地点相册 · ${items.length} 张</span><h3 tabindex="-1">${safe(place.point.name)}</h3></div>${button('关闭地点照片', 'close-overview-photos', 'x')}</header><section><div class="overview-photo-actions">${photoInput('overview-photo-input', `data-place-id="${safe(overviewPlace)}"`)}</div>${items.length ? `<div class="photo-grid">${items.map(p => `<figure><button type="button" data-action="overview-photo" data-id="${safe(p.id)}" aria-label="${safe(`放大照片 ${p.name}`)}"><img loading="lazy" src="${p.url}" alt="${safe(p.name)}"></button><button type="button" class="photo-remove" data-action="photo-remove" data-id="${safe(p.id)}" aria-label="${safe(`移除 ${p.name}`)}">${icon('x', 15)}</button></figure>`).join('')}</div>` : '<small>暂无照片</small>'}</section>${place.notes.size ? `<section><h4>地点笔记</h4>${[...place.notes].map(note => `<p>${safe(note)}</p>`).join('')}</section>` : ''}`;
 }
 
+// Give markers priority over nearby labels; reveal suppressed names on focus or hover.
+function placeLabels() {
+  const markers = [...document.querySelectorAll('#map .map-marker')];
+  const occupied = markers.map(marker => marker.querySelector('.map-pin').getBoundingClientRect());
+  const priority = m => Number(m.matches('.selected,.focused,:has(.map-pin.next)'));
+  for (const marker of markers.sort((a,b) => priority(b) - priority(a))) {
+    const label = marker.querySelector('.pin-label');
+    if (!label) continue;
+    const box = label.getBoundingClientRect();
+    const overlap = occupied.some(r => r.left < box.right + 2 && r.right + 2 > box.left && r.top < box.bottom + 2 && r.bottom + 2 > box.top);
+    marker.classList.toggle('compact-label', overlap && !priority(marker));
+    if (!overlap || priority(marker)) occupied.push(box);
+  }
+}
+let labelFrame;
+function queueLabels() {
+  cancelAnimationFrame(labelFrame);
+  labelFrame = requestAnimationFrame(placeLabels);
+}
+map.on('moveend resize', queueLabels);
 map.on('moveend', setTiles);
 map.on('zoomend', renderMap);
 new ResizeObserver(() => map.invalidateSize()).observe($('#map'));
@@ -522,7 +584,8 @@ function setMapExpanded(expanded) {
   mapExpanded = expanded;
   card.classList.toggle('map-expanded', expanded);
   document.body.classList.toggle('map-viewport-open', expanded);
-  for (const element of document.querySelectorAll('.topbar, .page-kicker, .page-heading, .plan, footer')) element.inert = expanded;
+  for (const element of document.querySelectorAll('.topbar, .page-heading, .sheet-handle, footer')) element.inert = expanded;
+  $('.plan').inert = expanded || (matchMedia('(max-width:740px)').matches && $('.boards').dataset.level === '0');
   if (!expanded) slot.style.minHeight = '';
   toggle.setAttribute('aria-label', label);
   toggle.title = label;
@@ -556,6 +619,7 @@ function selectTrip(id) {
   showTrip();
 }
 function toggleWorld() {
+  halfSheet();
   if (world) { showTrip(); return; }
   stopPicking(); world = true; render(); map.setView([30, 122], 3); setTiles();
 }
@@ -669,7 +733,7 @@ async function updateTripPresentation(form) {
       throw new Error('未保存。浏览器存储可能已满，请试试较小的封面图片。');
     }
     dialog.close(); render();
-    $('[data-action="edit-trip"]').focus({ preventScroll: true });
+    $('[data-action="manage-trip"]').focus({ preventScroll: true });
     notify('计划已更新');
     if (changedCover) void syncMedia();
   } catch (e) {
@@ -730,30 +794,79 @@ function showCandidate(id) {
 function showPoint(id) {
   const p = getPoint(id);
   if (!p) return;
+  if (!dialog.open) {
+    if (world || exploring) { exploring = false; showTrip(); }
+    if (!mapExpanded) halfSheet();
+    map.panTo([p.lat, p.lng], { animate: false });
+    for (const marker of document.querySelectorAll('.map-marker')) marker.classList.toggle('focused', marker.dataset.place === placeIdOf(p));
+    for (const row of document.querySelectorAll('.stop-open')) {
+      const active = row.dataset.id === id;
+      row.closest('.stop').classList.toggle('focused', active);
+      if (active) {
+        const plan = $('.plan');
+        plan.scrollTop += row.getBoundingClientRect().top - plan.getBoundingClientRect().top - plan.clientHeight / 2;
+      }
+    }
+  }
   selectedId = id;
   const openInAmap = tripId === 'nanchang' && p.tip;
   const links = openInAmap ? amapSearchUrl(p.name.replace('（红谷滩新馆）', ''), mobileMapDevice) : googleDirectionsUrl(p);
-  showDialog(`<div class="dialog-top"><span class="eyebrow">${safe(visitCategory(p))} · DAY ${dayIndex + 1}</span>${closeButton()}</div><h2 id="dialog-title">${safe(p.name)}</h2>
-    <div class="point-meta">${icon('clock-3', 14)} ${safe(pointTime(p))} <span>·</span> ${{ planned: '待到访', visited: '已到访', skipped: '已跳过' }[p.status]}</div>
+  showDialog(`<header class="journal-cover"><div id="journal-image"></div>
+    <div class="dialog-top"><span>DAY ${String(dayIndex + 1).padStart(2,'0')} · ${safe(tripDayDate(currentTrip().startDate, dayIndex) || day().date)}</span>${closeButton()}</div>
+    <h2 id="dialog-title">${safe(p.name)}</h2></header>
+    <section class="journal-body">
+    <div class="point-meta">${icon('clock-3', 15)} ${safe(pointTime(p))} <span>·</span> 停留 ${safe(p.stayMinutes ?? defaultStay)} 分钟</div>
+    <div class="candidate-tags"><span>${{planned:'待到访',visited:'已到访',skipped:'已跳过'}[p.status]}</span>${labelsFor(visitCategory(p)).map(label=>`<span>${safe(label)}</span>`).join('')}</div>
     ${p.tip ? `<p class="stop-tip">${safe(p.tip)}</p>` : ''}
-    <div class="dialog-actions">${p.status === 'planned' ? `<button class="primary" data-action="visit" data-id="${safe(id)}">${icon('check', 16)} 标记到访</button><button class="secondary" data-action="skip" data-id="${safe(id)}">跳过</button>` : `<button class="secondary" data-action="reset" data-id="${safe(id)}">恢复待到访</button>`}<a class="secondary" href="${safe(links)}" ${mapLinkTarget}>${icon('navigation', 15)} ${openInAmap ? '在高德查地点' : '用地图导航'}</a><button class="secondary" data-action="point-edit" data-id="${safe(id)}">${icon('pencil', 15)} 编辑点位</button></div>
-    <form id="note-form" class="note-form"><label for="note">点位笔记</label><textarea id="note" rows="3" maxlength="4000" placeholder="写下这一站的回忆…">${safe(p.note)}</textarea><button class="secondary" type="submit">保存笔记</button></form>
+    <form id="note-form" class="note-form"><label for="note">旅行笔记</label><textarea id="note" rows="3" maxlength="4000" placeholder="写下这一站的回忆…">${safe(p.note)}</textarea><button class="secondary" type="submit">保存笔记</button></form>
     <div class="photo-heading"><h3>点位相册</h3>${photoInput('photo-input')}</div>
-    <div id="photo-grid">${photoGrid(photos.filter((x) => x.pointId === id), true)}</div>`);
+    <div id="photo-grid"></div></section>
+    <div class="dialog-actions">${p.status === 'planned' ? `<button class="primary" data-action="visit" data-id="${safe(id)}">${icon('check', 16)} 标记到访</button><button class="secondary" data-action="skip" data-id="${safe(id)}">跳过</button>` : `<button class="secondary" data-action="reset" data-id="${safe(id)}">恢复待到访</button>`}<a class="secondary" href="${safe(links)}" ${mapLinkTarget}>${icon('navigation', 15)} ${openInAmap ? '在高德查地点' : '用地图导航'}</a><button class="secondary" data-action="point-edit" data-id="${safe(id)}">${icon('pencil', 15)} 编辑点位</button></div>
+    `);
+  renderJournalPhotos();
+}
+
+function renderJournalPhotos() {
+  const items = photos.filter(x => x.pointId === selectedId);
+  $('#journal-image').innerHTML = items.length ? `<img src="${items[0].url}" alt="">` : '';
+  $('#photo-grid').innerHTML = photoGrid(items, true);
 }
 
 function photoGrid(items, removable = false) {
   if (!items.length) return '<div class="empty-photo">还没有照片，把旅途中的瞬间留在这里。</div>';
-  return `<div class="photo-grid">${items.map((p) => `<figure><a href="${p.url}" target="_blank" rel="noopener" title="查看大图"><img src="${p.url}" alt="${safe(p.name)}"></a>${removable ? `<button class="photo-remove" data-action="photo-remove" data-id="${safe(p.id)}" aria-label="移除 ${safe(p.name)}">${icon('x', 15)}</button>` : ''}</figure>`).join('')}</div>`;
+  return `<div class="photo-grid">${items.map((p) => `<figure><button type="button" class="zoom-photo" data-action="overview-photo" data-id="${safe(p.id)}" aria-label="查看大图 ${safe(p.name)}"><img loading="lazy" decoding="async" src="${p.url}" alt="${safe(p.name)}"></button>${removable ? `<button class="photo-remove" data-action="photo-remove" data-id="${safe(p.id)}" aria-label="移除 ${safe(p.name)}">${icon('x', 15)}</button>` : ''}</figure>`).join('')}</div>`;
 }
 
 function showAlbum() {
   selectedId = null;
-  const sections = [...buildOverview(days, anchors()).places].map(([id, place]) => {
-    const items = photosAtPlace(photos, id, place);
-    return items.length ? `<section class="album-section"><h3>${safe(place.point.name)}</h3>${photoGrid(items)}</section>` : '';
+  showDialog(`<div class="dialog-top"><span class="eyebrow">TRAVEL JOURNAL</span>${closeButton()}</div><h2 id="dialog-title">旅行相册</h2><div id="travel-album"></div>`);
+  renderAlbum();
+}
+
+function renderAlbum() {
+  const groups = Array.from({length: days.length + 1}, () => []);
+  const visitDays = new Map(days.flatMap((day,i) => day.points.map(p => [p.id,i])));
+  let count = 0;
+  for (const [id, place] of buildOverview(days, anchors()).places) {
+    const byDay = new Map();
+    for (const photo of photosAtPlace(photos, id, place)) {
+      const i = visitDays.get(photo.pointId) ?? (place.dayIndices.size === 1 ? [...place.dayIndices][0] : days.length);
+      if (!byDay.has(i)) byDay.set(i, []);
+      byDay.get(i).push(photo);
+      count++;
+    }
+    for (const [i, items] of byDay) {
+      const notes = days[i] ? days[i].points.filter(p => place.photoIds.has(p.id) && p.note?.trim()).map(p => p.note) : [...place.notes];
+      groups[i].push(`<section class="album-section"><button class="album-place" data-action="album-map" data-id="${safe(id)}">${icon('map-pin',16)} ${safe(place.point.name)} <small>查看地图 ${icon('chevron-right',14)}</small></button>
+        ${photoGrid(items)}${notes.map(note => `<p>${safe(note)}</p>`).join('')}</section>`);
+    }
+  }
+  const sections = groups.map((group, i) => {
+    if (!group.length) return '';
+    const title = days[i] ? `DAY ${String(i+1).padStart(2,'0')} · ${safe(tripDayDate(currentTrip().startDate, i) || days[i].date)}` : '多日地点';
+    return `<h3>${title}</h3>${group.join('')}`;
   }).join('');
-  showDialog(`<div class="dialog-top"><span class="eyebrow">KYOTO TRAVEL JOURNAL</span>${closeButton()}</div><h2 id="dialog-title">旅行相册</h2><p class="muted">按地点收集你的旅行照片。</p>${sections || photoGrid([])}`);
+  $('#travel-album').innerHTML = `<p class="muted">${safe(currentTrip()?.name || '我的旅行')} · ${count} 张照片</p>${sections || '<div class="empty-photo">在每日行程中打开景点，点击「添加照片」，收藏旅行中的第一张照片。</div>'}`;
 }
 
 function tripSnapshot() {
@@ -896,6 +1009,7 @@ function showForm(point, coords, draft) {
 }
 
 function startRelocation(candidate, isNew = false) {
+  halfSheet();
   const form = candidate ? null : $('#point-form');
   const point = candidate || getPoint(form?.dataset.id);
   if (!point) return;
@@ -940,6 +1054,7 @@ function finishRelocation(usePosition) {
 }
 
 function startPicking(mode = true) {
+  halfSheet();
   if (world) showTrip();
   if (mode === 'visits') exploring = false;
   picking = mode;
@@ -1021,7 +1136,7 @@ document.addEventListener('click', async (e) => {
       if (mediaDetail) notify(mediaDetail);
       void media.retryImages(new Set(brokenPhotoIds)).then(syncMedia).catch(() => notify('无法更新本机照片缓存，请重试。'));
       break;
-    case 'home': showTrip(); break;
+    case 'home': halfSheet(); showTrip(); break;
     case 'world': toggleWorld(); break;
     case 'sign-out': {
       try { await signOut(); location.reload(); }
@@ -1041,21 +1156,45 @@ document.addEventListener('click', async (e) => {
     case 'zoom-out': map.zoomOut(); break;
     case 'day': dayIndex = Number(index); exploring = overview = false; showTrip(); break;
     case 'new-trip': showNewTrip(); break;
+    case 'manage-trip': {
+      const trip = currentTrip();
+      showDialog(`<div class="dialog-top"><span class="eyebrow">管理计划</span>${closeButton()}</div>
+        <h2 id="dialog-title">${safe(trip.name)}</h2>
+        <div class="manage-cover"><small>${safe(trip.coverLabel)}</small><strong>${safe(trip.coverTitle || trip.name)}</strong>
+        <span>${safe(trip.location)} · ${safe($('#cover-duration').textContent)}</span></div>
+        <div class="dialog-actions"><button class="primary" data-action="edit-trip">${icon('pencil',15)} 编辑计划</button>
+        <button class="secondary danger" data-action="delete-trip">删除计划</button></div>`);
+      $('.manage-cover').style.backgroundImage = getComputedStyle($('.trip-cover')).backgroundImage;
+      break;
+    }
     case 'edit-trip': showEditTrip(); break;
     case 'delete-trip': showDeleteTrip(); break;
     case 'confirm-delete-trip': await deleteTrip(id); break;
     case 'explore': exploring = true; overview = false; showTrip(); break;
     case 'itinerary': exploring = overview = false; showTrip(); break;
     case 'overview':
+      halfSheet();
       overview = true; exploring = false; overviewPlace = null;
       showTrip(); $('[data-action="overview"]').focus({ preventScroll: true });
       if (matchMedia('(max-width: 740px)').matches) $('.map-card').scrollIntoView({ block: 'start' });
       break;
     case 'close-overview-photos':
       overviewPlace = null; renderOverviewPhotos(); renderMap(); break;
+    case 'album-map': {
+      const place = buildOverview(days, anchors()).places.get(id);
+      if (!place) break;
+      dialog.close();
+      overview = true; exploring = false; overviewPlace = id;
+      halfSheet(); showTrip();
+      map.setView([place.point.lat, place.point.lng], Math.max(14, map.getZoom()), {animate:false});
+      $('.map-card').scrollIntoView({block:'nearest'});
+      break;
+    }
     case 'overview-photo': {
-      const photo = photos.find(p => p.id === id);
-      if (photo) showDialog(`<div class="dialog-top"><h2 id="dialog-title">查看照片</h2>${closeButton()}</div><img class="overview-full-photo" src="${photo.url}" alt="${safe(photo.name)}">`);
+      const scope = control.closest('#travel-album') || control.closest('.photo-grid, .collage-grid');
+      const byId = new Map(photos.map(p => [p.id,p]));
+      const items = Array.from(scope.querySelectorAll('[data-action="overview-photo"]'), b => byId.get(b.dataset.id)).filter(Boolean);
+      viewPhotos(items, id);
       break;
     }
     case 'candidate': showCandidate(id); break;
@@ -1068,7 +1207,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'order-day': {
-      const result = scheduleDay(day().points, dayAnchors(day(), anchors()));
+      const result = scheduleDay(day().points, { ...dayAnchors(day(), anchors()), roadRoutes: day().roadRoutes });
       if (result.conflictIds) {
         const blocked = day().points.filter((p) => result.conflictIds.includes(p.id));
         showDialog(`<div class="dialog-top"><span class="eyebrow">每日行程</span>${closeButton()}</div><h2 id="dialog-title">未找到符合时段的路线</h2><p>原顺序和时间未修改。</p>${blocked.length ? `<p>以下点位在尝试的路线中无法安排：</p><ul>${blocked.map((p) => `<li>${safe(p.name)} · ${safe(timePreference(p))} · ${p.stayMinutes ?? defaultStay} 分钟</li>`).join('')}</ul>` : ''}<p class="muted">${result.endBlocked ? '部分安排无法在当天抵达终点。' : ''}可以扩大可游玩时段、缩短停留时间，或将部分景点移到其他日期。</p>`);
@@ -1086,16 +1225,7 @@ document.addEventListener('click', async (e) => {
     case 'point': showPoint(id); break;
     case 'transport': showTransport(Number(index)); break;
     case 'road-route': await applyRoadRoute(Number(index), control.dataset.mode, control); break;
-    case 'road-reset': {
-      const legs = getLegs(anchoredRoute(day(), anchors()));
-      const leg = legs[Number(index)];
-      if (!leg) break;
-      const previous = day().roadRoutes;
-      day().roadRoutes = setRoadRoute(day(), legs, leg, null);
-      if (!save()) day().roadRoutes = previous;
-      render(); showTransport(Number(index));
-      break;
-    }
+    case 'road-reset': updateTransport(Number(index), null); break;
     case 'album': showAlbum(); break;
     case 'backup': showBackup(); break;
     case 'export-backup': exportTripBackup(); break;
@@ -1259,8 +1389,8 @@ document.addEventListener('submit', (e) => {
 
 function refreshPhotos() {
   if (overview && !world) { renderTripCollage(); renderOverviewPhotos(); renderMap(); }
-  if (dialog.open && selectedId && $('#photo-grid')) $('#photo-grid').innerHTML = photoGrid(photos.filter((x) => x.pointId === selectedId), true);
-  else if (dialog.open && $('#dialog-title')?.textContent === '旅行相册') showAlbum();
+  if (dialog.open && selectedId && $('#photo-grid')) renderJournalPhotos();
+  else if (dialog.open && $('#travel-album')) renderAlbum();
 }
 
 document.addEventListener('change', async (e) => {
@@ -1310,7 +1440,7 @@ document.addEventListener('change', async (e) => {
 dialog.addEventListener('click', (e) => { if (e.target === dialog) { const r = dialog.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close(); } });
 dialog.addEventListener('close', () => { roadRequest?.abort(); if (dialog.contains(toast)) $('#app').append(toast); });
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || dialog.open) return;
+  if (e.key !== 'Escape' || dialog.open || $('#viewer').open) return;
   if (relocating) finishRelocation(false);
   else if (picking) finishPicking();
   else if (mapExpanded) setMapExpanded(false);
